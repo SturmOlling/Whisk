@@ -168,6 +168,7 @@ available through the inherited app.
   bake localhost origins into bundles, or kill processes by name or pattern.
 - Never commit credentials, pairing links, generated build output, or scratch notes.
 - Use conventional commit titles and focused, reviewable changes.
+- Commit and push completed changes to the current branch unless the user asks otherwise.
 - Create a pull request only when asked. Do not send unsolicited messages to others.
 
 ## Local image generation
