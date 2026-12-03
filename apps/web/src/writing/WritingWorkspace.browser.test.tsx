@@ -655,6 +655,59 @@ it("fades only over the Sparse writing page and keeps every feature area visible
   }
 });
 
+it("softens Sparse's top edge at rest and fades the titlebar back in with the chrome", async () => {
+  await page.viewport(1440, 770);
+  // A desktop window's caption strip, as the window controls overlay reports it.
+  Object.defineProperty(navigator, "windowControlsOverlay", {
+    configurable: true,
+    value: {
+      visible: true,
+      getTitlebarAreaRect: () => new DOMRect(0, 0, 1440, 36),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
+  });
+  try {
+    const { store, assistant } = setup();
+    await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
+    // CSS transitions run on real time; let the 175ms fade finish before reading the edge.
+    const realTimeout = globalThis.setTimeout;
+    const edge = async () => {
+      await new Promise((resolve) => realTimeout(resolve, 300));
+      return getComputedStyle(canvas.element()).getPropertyValue("--whisk-edge");
+    };
+    using _timers = fakeTimers();
+    const editor = screen.getByRole("textbox", { name: "Your writing" });
+    const canvas = page.elementLocator(screen.container.querySelector(".whisk-canvas")!);
+    const band = page.elementLocator(screen.container.querySelector(".whisk-native-titlebar")!);
+    const horizon = page.elementLocator(screen.container.querySelector(".whisk-horizon")!);
+
+    await editor.click();
+    await userEvent.hover(editor);
+    await act(() => vi.advanceTimersByTime(1_200));
+    await expect.element(band).toHaveStyle({ opacity: "0", transitionDuration: "0.175s" });
+    await expect.element(horizon).toHaveStyle({ opacity: "1", transitionDuration: "0.175s" });
+    await expect.element(canvas).toHaveStyle({ transitionDuration: "0.175s" });
+    expect(await edge()).toBe("56px");
+
+    await userEvent.hover(band);
+    await expect.element(band).toHaveStyle({ opacity: "1" });
+    await expect.element(horizon).toHaveStyle({ opacity: "0" });
+    expect(await edge()).toBe("0px");
+
+    for (const view of ["Designed", "Review"] as const) {
+      await screen.getByRole("button", { name: view, exact: true }).click();
+      await userEvent.hover(canvas);
+      await act(() => vi.advanceTimersByTime(5_000));
+      await expect.element(band).toHaveStyle({ opacity: "1" });
+      await expect.element(horizon).toHaveStyle({ opacity: "0" });
+      expect(await edge()).toBe("0px");
+    }
+  } finally {
+    Reflect.deleteProperty(navigator, "windowControlsOverlay");
+  }
+});
+
 it("preserves writing and the editor across view changes, edits context/design, and restores the saved session", async () => {
   await page.viewport(1440, 900);
   const { store, storage, assistant } = setup();

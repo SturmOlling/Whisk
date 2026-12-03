@@ -578,9 +578,12 @@ export function WritingWorkspace({
           className="whisk-native-titlebar"
           style={{ height: nativeTitlebarHeight }}
           aria-hidden="true"
+          data-visible={controlsVisible}
           data-whisk-feature
         />
       )}
+      {/* Sparse's resting edge: a soft shade that becomes the titlebar when the chrome returns. */}
+      <div className="whisk-horizon" aria-hidden="true" data-visible={!controlsVisible} />
       <a className="whisk-skip" href="#whisk-writing">
         Skip to writing
       </a>

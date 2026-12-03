@@ -7,7 +7,7 @@
   height: 100dvh;
   overflow: hidden;
   color: #263129;
-  background: #fff;
+  background: var(--whisk-paper, #fff);
   font:
     13px/1.5 "Inter Variable",
     Inter,
@@ -312,11 +312,29 @@
   background: #fff;
   box-shadow: 0 1px 4px #28352412;
 }
+@property --whisk-edge {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 .whisk-canvas {
   flex: 1;
   overflow: auto;
   padding: 70px 45px 85px;
   scrollbar-gutter: stable;
+  /* At rest in Sparse, lines dissolve at the top and bottom instead of being cut. */
+  --whisk-edge: 0px;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--whisk-edge),
+    #000 calc(100% - var(--whisk-edge)),
+    transparent
+  );
+  transition: --whisk-edge 0.175s;
+}
+.whisk-canvas[data-visible="false"] {
+  --whisk-edge: 56px;
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   /* Keep the scrollbar gutter so the writing stays in place. */
@@ -1338,8 +1356,16 @@
   .whisk-status,
   .whisk-sidebar,
   .whisk-inspector,
-  .whisk-outline {
+  .whisk-outline,
+  .whisk-native-titlebar {
     opacity: 1 !important;
+    transition: none;
+  }
+  .whisk-horizon {
+    display: none;
+  }
+  .whisk-canvas {
+    --whisk-edge: 0px !important;
     transition: none;
   }
 }
@@ -1353,4 +1379,27 @@
   z-index: 40;
   background: #f6f7f3;
   -webkit-app-region: drag;
+  transition: opacity 0.175s;
+}
+.whisk-native-titlebar[data-visible="false"] {
+  opacity: 0;
+}
+/* Ink over paper, so the shade follows the author's paper and ink colours. */
+.whisk-horizon {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 30;
+  height: 128px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--whisk-ink) 4.5%, transparent),
+    color-mix(in srgb, var(--whisk-ink) 2%, transparent) 40px,
+    transparent
+  );
+  opacity: 0;
+  transition: opacity 0.175s;
+}
+.whisk-horizon[data-visible="true"] {
+  opacity: 1;
 }
