@@ -8,15 +8,15 @@ write, think through context, and design how their words reach an audience.
 
 ## The writing foundation
 
-- A blank writing page. Controls fade only in Sparse, and stay visible while
+- A blank writing page. Controls fade only in Letters, and stay visible while
   you read or use a feature area.
 - Resizable projects/files on the left; Context, Todos, and Designer on the right.
   In Review, Notes replaces Designer: select a highlight to see its note, or a note
   to find its passage.
 - Folder-based projects with readable Markdown files and metadata beside them.
   Existing browser-only projects can be moved using **Save to folder**.
-- **Sparse**, **Designed**, and **Review** views, with a separate shadow-outline toggle.
-- Select text in Sparse for title, subtitle, H1–H3, bullets, numbering, and quotes.
+- **Letters**, **Designed**, and **Review** views, with a separate shadow-outline toggle.
+- Select text in Letters for title, subtitle, H1–H3, bullets, numbering, and quotes.
   Selection toolbars appear beside the text and stay within the writing area.
 - Good, Unclear, and Comment highlights with private notes, linked todos, and
   direct requests to your agent. Review keeps marks attached as you edit.

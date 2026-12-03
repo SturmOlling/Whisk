@@ -319,7 +319,7 @@ it("swaps Designer for Notes in Review and scrolls between highlights and their 
     .toBe(true);
 });
 
-it("restores a quiet Sparse page after reading notes in Review", async () => {
+it("restores a quiet Letters page after reading notes in Review", async () => {
   await page.viewport(1440, 900);
   const { store, assistant } = setup();
   store.updateDocument(store.getSnapshot().workspace.activeDocumentId, (document) => ({
@@ -331,7 +331,7 @@ it("restores a quiet Sparse page after reading notes in Review", async () => {
   await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
   await screen.getByRole("button", { name: "Review", exact: true }).click();
   await expect.element(screen.getByRole("region", { name: "Highlights and notes" })).toBeVisible();
-  await screen.getByRole("button", { name: "Sparse", exact: true }).click();
+  await screen.getByRole("button", { name: "Letters", exact: true }).click();
   expect(store.getSnapshot().workspace.rightPanel).toBe(null);
 });
 
@@ -604,7 +604,7 @@ it("resizes both panes independently, restores widths, and keeps saved wide pane
   await expect.element(restoredLeft).toHaveStyle({ width: "235px" });
 });
 
-it("fades only over the Sparse writing page and keeps every feature area visible while reading", async () => {
+it("fades only over the Letters writing page and keeps every feature area visible while reading", async () => {
   await page.viewport(1440, 770);
   const { store, assistant } = setup();
   store.update((state) => ({ ...state, rightPanel: "context" }));
@@ -655,7 +655,7 @@ it("fades only over the Sparse writing page and keeps every feature area visible
   }
 });
 
-it("softens Sparse's top edge at rest and fades the titlebar back in with the chrome", async () => {
+it("softens Letters' top edge at rest and fades the titlebar back in with the chrome", async () => {
   await page.viewport(1440, 770);
   // A desktop window's caption strip, as the window controls overlay reports it.
   Object.defineProperty(navigator, "windowControlsOverlay", {
@@ -722,7 +722,7 @@ it("preserves writing and the editor across view changes, edits context/design, 
   await shadow.click();
   await expect.element(shadow).toHaveAttribute("aria-pressed", "false");
   await expect
-    .element(screen.getByRole("button", { name: "Sparse", exact: true }))
+    .element(screen.getByRole("button", { name: "Letters", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
   await shadow.click();
   await expect.element(body).toBeVisible();
@@ -772,7 +772,7 @@ it("shows outline toggle feedback before generation in every view without starti
   );
   const toggle = screen.getByRole("button", { name: "Shadow outline", exact: true });
   const outline = screen.getByRole("region", { name: "Suggested unwritten passages" });
-  for (const view of ["Sparse", "Designed", "Review"]) {
+  for (const view of ["Letters", "Designed", "Review"]) {
     await screen.getByRole("button", { name: view, exact: true }).click();
     await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
     await expect.element(screen.getByText("No outline yet.", { exact: true })).toBeVisible();
@@ -832,7 +832,7 @@ it("keeps suggestions out of authored text until accepted and switches between i
     .element(screen.getByRole("heading", { name: "What comes next" }))
     .not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Shadow outline", exact: true }).click();
-  await screen.getByRole("button", { name: "Sparse", exact: true }).click();
+  await screen.getByRole("button", { name: "Letters", exact: true }).click();
   await screen.getByRole("button", { name: "Use passage" }).click();
   expect(
     store.getSnapshot().workspace.documents.find((document) => document.id === original.id)!.text,

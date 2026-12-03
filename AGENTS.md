@@ -12,11 +12,11 @@ write, and present their work while leaving them in control of their words.
 ### Writing space
 
 - A blank page where the author can simply write text.
-- Sparse has a selection-anchored formatting toolbar: body, title, subtitle,
+- Letters has a selection-anchored formatting toolbar: body, title, subtitle,
   H1–H3, bullets, numbering, and quotes. Use T3's existing Tiptap engine. Keep
   formatting as validated blocks alongside canonical plain text so AI prompts
   and highlight offsets remain independent of markup.
-- In Sparse, menus and panes fade after 1.2 seconds of pointer inactivity over
+- In Letters, menus and panes fade after 1.2 seconds of pointer inactivity over
   the writing page, with matching 175ms fade-in and fade-out. Never fade while
   the pointer is over a feature area, while a dialog/selection action is open,
   or in Designed or Review. Preserve keyboard focus, touch, and reduced motion.
@@ -32,8 +32,10 @@ write, and present their work while leaving them in control of their words.
 
 ### Three writing views
 
-1. **Sparse:** white paper, black text, simple and quiet. Just the author and the
-   text. Typography, colors, and related preferences belong in settings.
+1. **Letters:** white paper, black text, simple and quiet. Just the author and the
+   text. Typography, colors, and related preferences belong in settings. At rest,
+   a soft shade replaces the titlebar and lines dissolve at the page edges. The
+   stored view key stays `sparse` so existing drafts and backups keep loading.
 2. **Designed:** preview the text as its audience will see it, using the document's
    design preferences.
 3. **Review:** readable text with anchored highlights, notes, todos, and agent
@@ -67,7 +69,7 @@ Generated suggestions are separate from authored text until explicitly accepted.
   Store replies against the originating document and highlight. Never silently
   rewrite text or mark a todo resolved because an agent replied.
 - Review's highlight toolbar stays beside the selected text, follows scrolling
-  and resizing, and stays within the writing canvas. Sparse uses formatting
+  and resizing, and stays within the writing canvas. Letters uses formatting
   actions in that location; it does not show review/AI actions.
 
 ### Project folders and files
@@ -160,7 +162,7 @@ available through the inherited app.
 - Test persistence, malformed stored data, assistant response parsing, stale
   results, and other behavior that can damage or misattribute writing.
 - Preserve old version-one drafts/backups, migrating the old outline view to
-  Sparse with the outline toggle enabled. Preserve orphaned highlights and todos.
+  Letters with the outline toggle enabled. Preserve orphaned highlights and todos.
 - Test guarded saves, partial writes, external edits, recovery, folder imports,
   formatting round trips, and selection toolbar placement in real browser tests.
 - Use real browser tests for focus, typing, view switching, and pane behavior.

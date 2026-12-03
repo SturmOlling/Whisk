@@ -322,7 +322,7 @@
   overflow: auto;
   padding: 70px 45px 85px;
   scrollbar-gutter: stable;
-  /* At rest in Sparse, lines dissolve at the top and bottom instead of being cut. */
+  /* At rest in Letters, lines dissolve at the top and bottom instead of being cut. */
   --whisk-edge: 0px;
   mask-image: linear-gradient(
     to bottom,
@@ -1384,17 +1384,22 @@
 .whisk-native-titlebar[data-visible="false"] {
   opacity: 0;
 }
-/* Ink over paper, so the shade follows the author's paper and ink colours. */
+/* Mixed from the ink, so the shade follows the author's paper and ink colours. */
 .whisk-horizon {
   position: fixed;
   inset: 0 0 auto;
   z-index: 30;
-  height: 128px;
+  height: 180px;
   pointer-events: none;
+  /* The titlebar's warm tone at the top, then a long, eased falloff. */
+  --whisk-shade: color-mix(in srgb, var(--whisk-ink) 40%, #c2c79a);
   background: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--whisk-ink) 4.5%, transparent),
-    color-mix(in srgb, var(--whisk-ink) 2%, transparent) 40px,
+    color-mix(in srgb, var(--whisk-shade) 9%, transparent),
+    color-mix(in srgb, var(--whisk-shade) 7.5%, transparent) 28px,
+    color-mix(in srgb, var(--whisk-shade) 5%, transparent) 60px,
+    color-mix(in srgb, var(--whisk-shade) 2.5%, transparent) 100px,
+    color-mix(in srgb, var(--whisk-shade) 0.8%, transparent) 140px,
     transparent
   );
   opacity: 0;

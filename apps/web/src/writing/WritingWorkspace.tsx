@@ -351,7 +351,7 @@ export function WritingWorkspace({
         rightPanel: openNotes ? "designer" : state.rightPanel,
       }));
     } else {
-      // Notes give way to Designer in Designed, and to whatever Sparse had before.
+      // Notes give way to Designer in Designed, and to whatever Letters had before.
       const closeNotes =
         workspace.view === "review" && view === "sparse" && workspace.rightPanel === "designer";
       store.update((state) => ({
@@ -582,7 +582,7 @@ export function WritingWorkspace({
           data-whisk-feature
         />
       )}
-      {/* Sparse's resting edge: a soft shade that becomes the titlebar when the chrome returns. */}
+      {/* Letters' resting edge: a soft shade that becomes the titlebar when the chrome returns. */}
       <div className="whisk-horizon" aria-hidden="true" data-visible={!controlsVisible} />
       <a className="whisk-skip" href="#whisk-writing">
         Skip to writing
@@ -698,7 +698,7 @@ export function WritingWorkspace({
           <div className="whisk-views" role="group" aria-label="Writing view">
             {(
               [
-                ["sparse", "Sparse"],
+                ["sparse", "Letters"],
                 ["designed", "Designed"],
                 ["review", "Review"],
               ] as const
@@ -1232,7 +1232,7 @@ export function WritingWorkspace({
               </Dialog.Close>
             </div>
             <Dialog.Description>
-              Writing preferences apply to Sparse and Review. Designed has its own typography.
+              Writing preferences apply to Letters and Review. Designed has its own typography.
             </Dialog.Description>
             <label className="whisk-field">
               <span>Writing font</span>
