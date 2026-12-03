@@ -492,7 +492,12 @@ export function WritingWorkspace({
     paddingTop: nativeTitlebarHeight,
   } as CSSProperties;
   const outline = outlineVisible ? (
-    <section className="whisk-outline" aria-label="Suggested unwritten passages" data-whisk-feature>
+    <section
+      className="whisk-outline"
+      aria-label="Suggested unwritten passages"
+      data-visible={controlsVisible}
+      data-whisk-feature
+    >
       <div className="whisk-outline-label">
         <ListTree size={13} /> Unwritten passages {stale && <span>· Draft has changed</span>}
       </div>
@@ -779,6 +784,7 @@ export function WritingWorkspace({
         )}
         <div
           className={`whisk-canvas ${workspace.view === "designed" ? `whisk-designed whisk-layout-${document.design.layout}` : ""}`}
+          data-visible={controlsVisible}
         >
           {workspace.view === "designed" && (
             <div className="whisk-preview-controls">

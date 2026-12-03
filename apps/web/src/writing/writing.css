@@ -252,19 +252,22 @@
 .whisk-toolbar,
 .whisk-status,
 .whisk-sidebar,
-.whisk-inspector {
+.whisk-inspector,
+.whisk-outline {
   transition: opacity 0.175s;
 }
 .whisk-toolbar[data-visible="false"],
 .whisk-status[data-visible="false"],
 .whisk-sidebar[data-visible="false"],
-.whisk-inspector[data-visible="false"] {
+.whisk-inspector[data-visible="false"],
+.whisk-outline[data-visible="false"] {
   opacity: 0;
 }
 .whisk-toolbar:has(:focus-visible),
 .whisk-status:has(:focus-visible),
 .whisk-sidebar:has(:focus-visible),
 .whisk-inspector:has(:focus-visible),
+.whisk-outline:has(:focus-visible),
 .whisk-sidebar:has(.whisk-pane-resize:active),
 .whisk-inspector:has(.whisk-pane-resize:active) {
   opacity: 1;
@@ -314,6 +317,18 @@
   overflow: auto;
   padding: 70px 45px 85px;
   scrollbar-gutter: stable;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  /* Keep the scrollbar gutter so the writing stays in place. */
+  .whisk-canvas[data-visible="false"] {
+    --app-scrollbar-thumb: transparent;
+    --app-scrollbar-thumb-hover: transparent;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .whisk-canvas[data-visible="false"] {
+      scrollbar-color: transparent transparent;
+    }
+  }
 }
 .whisk-page {
   max-width: 680px;
@@ -366,7 +381,7 @@
   display: none;
 }
 .whisk-app:has([data-whisk-feature]:hover)
-  :is(.whisk-toolbar, .whisk-status, .whisk-sidebar, .whisk-inspector) {
+  :is(.whisk-toolbar, .whisk-status, .whisk-sidebar, .whisk-inspector, .whisk-outline) {
   opacity: 1;
 }
 .whisk-review-text {
@@ -1317,7 +1332,8 @@
   .whisk-toolbar,
   .whisk-status,
   .whisk-sidebar,
-  .whisk-inspector {
+  .whisk-inspector,
+  .whisk-outline {
     opacity: 1 !important;
     transition: none;
   }

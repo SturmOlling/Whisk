@@ -12,6 +12,7 @@ import {
 import { createWritingFiles, type WritingFileApi } from "./writing.files";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { WritingFolderActions } from "./useWritingFiles";
+import "../index.css";
 
 function folderActions(
   store: ReturnType<typeof createWritingStore>,
@@ -557,12 +558,15 @@ it("resizes both panes independently, restores widths, and keeps saved wide pane
 });
 
 it("fades only over the Sparse writing page and keeps every feature area visible while reading", async () => {
-  await page.viewport(1440, 900);
+  await page.viewport(1440, 770);
   const { store, assistant } = setup();
   store.update((state) => ({ ...state, rightPanel: "context" }));
   await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
   using _timers = fakeTimers();
   const editor = screen.getByRole("textbox", { name: "Your writing" });
+  const canvas = screen.container.querySelector(".whisk-canvas")!;
+  const scrollbarThumb = () =>
+    getComputedStyle(canvas, "::-webkit-scrollbar-thumb").backgroundColor;
   await editor.click();
   const bounds = editor.element().getBoundingClientRect().toJSON();
   const chrome = [
@@ -571,6 +575,7 @@ it("fades only over the Sparse writing page and keeps every feature area visible
     page.elementLocator(screen.container.querySelector(".whisk-toolbar")!),
     // Its text differs between views, so follow the element itself.
     screen.container.querySelector<HTMLElement>(".whisk-status")!,
+    screen.getByRole("region", { name: "Suggested unwritten passages" }),
   ];
   for (const feature of chrome) {
     await userEvent.hover(feature);
@@ -579,21 +584,27 @@ it("fades only over the Sparse writing page and keeps every feature area visible
       await expect.element(control).toHaveAttribute("data-visible", "true");
       await expect.element(control).toHaveStyle({ opacity: "1" });
     }
+    expect(scrollbarThumb()).not.toBe("rgba(0, 0, 0, 0)");
   }
+  canvas.scrollTop = 0;
   await userEvent.hover(editor);
   await act(() => vi.advanceTimersByTime(1_200));
   for (const control of chrome) {
     await expect.element(control).toHaveStyle({ opacity: "0", transitionDuration: "0.175s" });
   }
+  expect(scrollbarThumb()).toBe("rgba(0, 0, 0, 0)");
   expect(editor.element().getBoundingClientRect().toJSON()).toEqual(bounds);
+  canvas.scrollBy(0, 50);
+  expect(canvas.scrollTop).toBeGreaterThan(0);
   for (const view of ["Designed", "Review"] as const) {
     await screen.getByRole("button", { name: view, exact: true }).click();
-    await userEvent.hover(page.elementLocator(screen.container.querySelector(".whisk-canvas")!));
+    await userEvent.hover(page.elementLocator(canvas));
     await act(() => vi.advanceTimersByTime(5_000));
     for (const control of chrome) {
       await expect.element(control).toHaveAttribute("data-visible", "true");
       await expect.element(control).toHaveStyle({ opacity: "1" });
     }
+    expect(scrollbarThumb()).not.toBe("rgba(0, 0, 0, 0)");
   }
 });
 
