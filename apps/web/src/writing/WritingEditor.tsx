@@ -1,21 +1,50 @@
 /* oxlint-disable shadcn/no-unknown-classes -- Writing controls use the feature stylesheet. */
 import { useImperativeHandle, useLayoutEffect, type Ref } from "react";
-import { Extension, type Editor } from "@tiptap/core";
+import { Extension, Node, type Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { Plugin } from "@tiptap/pm/state";
+import { Plugin, Selection, TextSelection } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { WritingBlock, WritingDocument } from "./writing.logic";
 import type { WritingSelection } from "./WritingReview";
 import { writingEditorBlocks, writingEditorContent, writingOffsetAt } from "./writing.format";
+
+const WritingDocumentNode = Node.create({
+  name: "doc",
+  topNode: true,
+  content: "writingTitle block+",
+});
+
+const WritingTitle = Node.create({
+  name: "writingTitle",
+  content: "text*",
+  marks: "",
+  isolating: true,
+  parseHTML: () => [{ tag: "h1[data-writing-title]", priority: 60 }],
+  renderHTML: () => ["h1", { class: "whisk-title", "data-writing-title": "" }, 0],
+  addKeyboardShortcuts() {
+    const goToBody = () => {
+      const { selection, doc } = this.editor.state;
+      if (selection.$from.parent.type !== this.type || selection.$to.parent.type !== this.type)
+        return false;
+      return this.editor.commands.setTextSelection(
+        Selection.near(doc.resolve(doc.firstChild!.nodeSize)).from,
+      );
+    };
+    return { Enter: goToBody, "Shift-Enter": goToBody };
+  },
+});
 
 const WritingStyles = Extension.create({
   name: "writingStyles",
   addProseMirrorPlugins: () => [
     new Plugin({
       filterTransaction: (transaction) =>
-        writingEditorBlocks(transaction.doc)
-          .map((block) => block.text)
-          .join("\n").length <= 200_000,
+        !transaction.docChanged ||
+        (transaction.doc.firstChild!.textContent.length <= 2_000 &&
+          writingEditorBlocks(transaction.doc)
+            .map((block) => block.text)
+            .join("\n").length <= 200_000),
     }),
   ],
   addGlobalAttributes: () => [
@@ -35,6 +64,7 @@ const WritingStyles = Extension.create({
 });
 const extensions = [
   StarterKit.configure({
+    document: false,
     heading: { levels: [1, 2, 3] },
     underline: false,
     strike: false,
@@ -44,6 +74,8 @@ const extensions = [
     link: false,
     trailingNode: false,
   }),
+  WritingDocumentNode,
+  WritingTitle,
   WritingStyles,
 ];
 
@@ -98,6 +130,7 @@ function selectionFor(editor: Editor, documentId: string): WritingSelection | nu
 export function WritingEditor({
   document,
   hidden,
+  audience,
   readOnly = false,
   onChange,
   onSelect,
@@ -105,14 +138,16 @@ export function WritingEditor({
 }: {
   document: WritingDocument;
   hidden: boolean;
+  audience: string;
   readOnly?: boolean;
-  onChange: (text: string, blocks: readonly WritingBlock[]) => void;
+  onChange: (writing: Pick<WritingDocument, "title" | "text" | "blocks">) => void;
   onSelect: (selection: WritingSelection | null) => void;
   ref: Ref<WritingEditorHandle>;
 }) {
+  const { title, blocks: storedBlocks } = document;
   const editor = useEditor({
     extensions,
-    content: writingEditorContent(document.blocks),
+    content: writingEditorContent(document),
     editable: !readOnly,
     editorProps: {
       attributes: {
@@ -120,13 +155,31 @@ export function WritingEditor({
         role: "textbox",
         "aria-label": "Your writing",
         "aria-multiline": "true",
-        "data-placeholder": "Begin anywhere…",
         spellcheck: "true",
       },
+      decorations: ({ doc }) =>
+        audience
+          ? DecorationSet.create(doc, [
+              Decoration.widget(
+                doc.firstChild!.nodeSize,
+                (view) => {
+                  const element = view.dom.ownerDocument.createElement("p");
+                  element.className = "whisk-audience";
+                  element.textContent = `For ${audience}`;
+                  return element;
+                },
+                { key: audience },
+              ),
+            ])
+          : null,
     },
     onUpdate: ({ editor: active }) => {
       const blocks = writingEditorBlocks(active.state.doc);
-      onChange(blocks.map((block) => block.text).join("\n"), blocks);
+      onChange({
+        title: active.state.doc.firstChild!.textContent,
+        text: blocks.map((block) => block.text).join("\n"),
+        blocks,
+      });
       onSelect(selectionFor(active, document.id));
     },
     onSelectionUpdate: ({ editor: active }) => onSelect(selectionFor(active, document.id)),
@@ -135,11 +188,14 @@ export function WritingEditor({
   useLayoutEffect(() => {
     if (
       editor &&
-      JSON.stringify(writingEditorBlocks(editor.state.doc)) !== JSON.stringify(document.blocks)
+      (editor.state.doc.firstChild!.textContent !== title ||
+        JSON.stringify(writingEditorBlocks(editor.state.doc)) !== JSON.stringify(storedBlocks))
     )
-      editor.commands.setContent(writingEditorContent(document.blocks), { emitUpdate: false });
+      editor.commands.setContent(writingEditorContent({ title, blocks: storedBlocks }), {
+        emitUpdate: false,
+      });
     editor?.setEditable(!readOnly, false);
-  }, [editor, document.blocks, readOnly]);
+  }, [editor, title, storedBlocks, readOnly]);
   useImperativeHandle(
     ref,
     () => ({
@@ -148,7 +204,18 @@ export function WritingEditor({
       },
       format: (kind) => {
         if (!editor) return;
-        const chain = editor.chain().focus();
+        const chain = editor
+          .chain()
+          .focus()
+          .command(({ tr }) => {
+            const titleEnd = tr.doc.firstChild!.nodeSize;
+            if (tr.selection.from < titleEnd) {
+              const start = Selection.near(tr.doc.resolve(titleEnd)).from;
+              const end = TextSelection.atEnd(tr.doc).to;
+              tr.setSelection(TextSelection.create(tr.doc, start, Math.min(tr.selection.to, end)));
+            }
+            return true;
+          });
         if (kind === "bold") chain.toggleBold().run();
         else if (kind === "italic") chain.toggleItalic().run();
         else if (kind === "bullet") {

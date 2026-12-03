@@ -343,10 +343,17 @@
   font: 400 36px/1.25 var(--whisk-font) !important;
   letter-spacing: -0.7px;
   padding: 0;
-  margin-bottom: 26px;
+  margin: 0 0 26px;
+  overflow-wrap: anywhere;
 }
-.whisk-title::placeholder {
+.whisk-title::placeholder,
+.whisk-editor > .whisk-title:has(> br:only-child)::before {
   color: #b9bfb4;
+}
+.whisk-editor > .whisk-title:has(> br:only-child)::before {
+  content: "Untitled";
+  position: absolute;
+  pointer-events: none;
 }
 .whisk-title:focus,
 .whisk-editor:focus {
@@ -359,7 +366,7 @@
 .whisk-editor {
   display: block;
   width: 100%;
-  min-height: 310px;
+  min-height: 381px;
   field-sizing: content;
   border: 0;
   padding: 0;
@@ -665,7 +672,7 @@
   margin: 0;
   min-height: 1.85em;
 }
-.whisk-editor h1,
+.whisk-editor h1:not(.whisk-title),
 .whisk-review-text h1 {
   font-size: 1.6em;
   font-weight: 600;
@@ -726,9 +733,9 @@
 .whisk-review-text .whisk-block-number::before {
   content: attr(data-number);
 }
-.whisk-editor:has(> p:only-child > br:only-child)::before {
+.whisk-editor > p:last-child:nth-child(2 of :not(.whisk-audience)):has(> br:only-child)::before {
   position: absolute;
-  content: attr(data-placeholder);
+  content: "Begin anywhere…";
   color: #b7beb0;
   pointer-events: none;
 }
@@ -1116,7 +1123,7 @@
 }
 .whisk-designed .whisk-editor {
   font: 400 18px/1.9 var(--whisk-design-font) !important;
-  min-height: 250px;
+  min-height: 323px;
 }
 .whisk-designed .whisk-passage h2,
 .whisk-designed .whisk-passage p {
@@ -1133,8 +1140,10 @@
 .whisk-audience {
   margin: -8px 0 35px;
   color: #8a9583;
+  font-family: "Inter Variable", Inter, system-ui, sans-serif;
   font-size: 11px;
   overflow-wrap: anywhere;
+  user-select: none;
 }
 .whisk-layout-letter .whisk-page {
   padding-top: 95px;

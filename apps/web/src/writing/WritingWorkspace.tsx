@@ -803,26 +803,26 @@ export function WritingWorkspace({
                 {document.design.destination || "A work in progress"}
               </div>
             )}
-            <input
-              className="whisk-title"
-              aria-label="Document title"
-              placeholder="Untitled"
-              maxLength={200}
-              value={document.title}
-              onChange={(event) => patch({ title: event.target.value })}
-            />
-            {workspace.view === "designed" && document.design.audience && (
-              <p className="whisk-audience">For {document.design.audience}</p>
+            {workspace.view === "review" && (
+              <input
+                className="whisk-title"
+                aria-label="Document title"
+                placeholder="Untitled"
+                maxLength={200}
+                value={document.title}
+                onChange={(event) => patch({ title: event.target.value })}
+              />
             )}
             <WritingEditor
               key={document.id}
               ref={editorRef}
               document={document}
               hidden={workspace.view === "review"}
+              audience={workspace.view === "designed" ? document.design.audience : ""}
               readOnly={fileStatus?.phase === "loading"}
               onSelect={setSelection}
-              onChange={(text, blocks) => {
-                patch({ text, blocks });
+              onChange={(writing) => {
+                patch(writing);
                 if (!featureHovered.current) setChromeVisible(false);
               }}
             />

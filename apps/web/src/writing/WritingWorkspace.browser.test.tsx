@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent, type Locator } from "vite-plus/test/browser";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { WritingWorkspace, type WritingAssistant } from "./WritingWorkspace";
 import {
@@ -68,6 +68,11 @@ function setup() {
   return { store, storage, assistant };
 }
 
+async function typeBody(editor: Locator, text: string) {
+  await page.elementLocator(editor.element().querySelector("p")!).click();
+  await userEvent.keyboard(text);
+}
+
 it("turns a selection into a private note, a linked todo, and a direct agent request without changing the draft", async () => {
   await page.viewport(1440, 900);
   const { store, storage, assistant } = setup();
@@ -76,7 +81,8 @@ it("turns a selection into a private note, a linked todo, and a direct agent req
     <WritingWorkspace store={store} assistant={{ ...assistant, available: true, generate }} />,
   );
   const editor = screen.getByRole("textbox", { name: "Your writing" });
-  await editor.fill("An opening worth thinking about.");
+  await typeBody(editor, "An opening worth thinking about.");
+  expect(store.getSnapshot().workspace.documents[0]!.text).toBe("An opening worth thinking about.");
   const editorElement = editor.element();
   await screen.getByRole("button", { name: "Review", exact: true }).click();
   const review = screen.container.querySelector<HTMLElement>(".whisk-review-text")!;
@@ -334,7 +340,7 @@ it("formats selected text beside the selection and preserves headings and lists 
   const { store, storage, assistant } = setup();
   await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
   const editor = screen.getByRole("textbox", { name: "Your writing" });
-  await editor.fill("The opening");
+  await typeBody(editor, "The opening");
   await userEvent.keyboard(
     navigator.platform.toLowerCase().includes("mac") ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
   );
@@ -388,6 +394,47 @@ it("formats selected text beside the selection and preserves headings and lists 
     .toBeVisible();
 });
 
+it("selects and copies the title and body together with a drag or Select All", async () => {
+  await page.viewport(1440, 900);
+  const { store, assistant } = setup();
+  const documentId = store.getSnapshot().workspace.activeDocumentId;
+  store.updateDocument(documentId, (document) => ({
+    ...document,
+    title: "A beginning",
+    text: "The first sentence.",
+  }));
+  await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
+  const editor = screen.getByRole("textbox", { name: "Your writing" });
+  const title = screen.getByRole("heading", { name: "A beginning" });
+  const body = screen.getByText("The first sentence.");
+  const selection = () => window.getSelection()!.toString().replace(/\s+/gu, " ").trim();
+  const fullText = "A beginning The first sentence.";
+
+  await title.dropTo(body, {
+    sourcePosition: { x: 1, y: 12 },
+    targetPosition: { x: body.element().clientWidth - 2, y: 12 },
+  });
+  await expect.poll(selection).toBe(fullText);
+
+  await body.click();
+  const mod = navigator.platform.toLowerCase().includes("mac") ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}a{/${mod}}`);
+  await expect.poll(selection).toBe(fullText);
+  const clipboard = new DataTransfer();
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("copy", { bubbles: true, clipboardData: clipboard }));
+  expect(clipboard.getData("text/plain")).toBe("A beginning\n\nThe first sentence.");
+
+  await userEvent.keyboard("{Backspace}");
+  expect(store.getSnapshot().workspace.documents[0]).toMatchObject({ title: "", text: "" });
+  await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+  expect(store.getSnapshot().workspace.documents[0]).toMatchObject({
+    title: "A beginning",
+    text: "The first sentence.",
+  });
+});
+
 it("applies bold and italic to selected text through buttons and shortcuts and restores both marks", async () => {
   await page.viewport(1440, 900);
   const { store, storage, assistant } = setup();
@@ -395,7 +442,7 @@ it("applies bold and italic to selected text through buttons and shortcuts and r
   const editor = screen.getByRole("textbox", { name: "Your writing" });
   const mod = navigator.platform.toLowerCase().includes("mac") ? "Meta" : "Control";
   const shortcut = (key: string) => userEvent.keyboard(`{${mod}>}${key}{/${mod}}`);
-  await editor.fill("A quiet opening");
+  await typeBody(editor, "A quiet opening");
   await shortcut("a");
   const toolbar = page.getByRole("toolbar", { name: "Format selection" });
   await toolbar.getByRole("button", { name: "Bold", exact: true }).click();
@@ -495,7 +542,7 @@ it("resizes both panes independently, restores widths, and keeps saved wide pane
   store.update((state) => ({ ...state, rightPanel: "context" }));
   await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
   const editor = screen.getByRole("textbox", { name: "Your writing" });
-  await editor.fill("Keep these words while resizing.");
+  await typeBody(editor, "Keep these words while resizing.");
   const element = editor.element();
   const left = screen.getByRole("complementary", { name: "Projects and files" });
   const right = screen.getByRole("complementary", { name: "Context, todos, and designer" });
@@ -615,8 +662,9 @@ it("preserves writing and the editor across view changes, edits context/design, 
   const editor = screen.getByRole("textbox", { name: "Your writing" });
   await expect.poll(() => editor.element().textContent).toBe("");
   const element = editor.element();
-  await editor.fill("The first sentence belongs to me.");
-  await screen.getByRole("textbox", { name: "Document title" }).fill("A beginning");
+  const body = editor.getByText("The first sentence belongs to me.", { exact: true });
+  await page.elementLocator(element.querySelector(".whisk-title")!).click();
+  await userEvent.keyboard("A beginning{Enter}The first sentence belongs to me.");
   const shadow = screen.getByRole("button", { name: "Shadow outline", exact: true });
   await shadow.click();
   await expect.element(shadow).toHaveAttribute("aria-pressed", "false");
@@ -624,7 +672,7 @@ it("preserves writing and the editor across view changes, edits context/design, 
     .element(screen.getByRole("button", { name: "Sparse", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
   await shadow.click();
-  await expect.element(editor).toHaveTextContent("The first sentence belongs to me.");
+  await expect.element(body).toBeVisible();
   expect(editor.element()).toBe(element);
   await screen.getByRole("button", { name: "Context", exact: true }).click();
   await screen
@@ -639,7 +687,7 @@ it("preserves writing and the editor across view changes, edits context/design, 
     .element(screen.getByRole("button", { name: "Shadow outline", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
   await expect.element(screen.getByText("For curious readers")).toBeVisible();
-  await expect.element(editor).toHaveTextContent("The first sentence belongs to me.");
+  await expect.element(body).toBeVisible();
   expect(editor.element()).toBe(element);
   await screen.getByRole("button", { name: "Close right pane" }).click();
   await screen.getByRole("button", { name: "Hide projects" }).click();
@@ -650,12 +698,16 @@ it("preserves writing and the editor across view changes, edits context/design, 
   const restored = createWritingStore(storage);
   await using next = await render(<WritingWorkspace store={restored} assistant={assistant} />);
   await expect
-    .element(next.getByRole("textbox", { name: "Your writing" }))
-    .toHaveTextContent("The first sentence belongs to me.");
+    .element(next.getByText("The first sentence belongs to me.", { exact: true }))
+    .toBeVisible();
   expect(restored.getSnapshot().workspace.documents[0]!.context).toBe(
     "I am trying to explain a new idea.",
   );
   expect(restored.getSnapshot().workspace.documents[0]!.design.layout).toBe("note");
+  expect(restored.getSnapshot().workspace.documents[0]!.title).toBe("A beginning");
+  expect(restored.getSnapshot().workspace.documents[0]!.text).toBe(
+    "The first sentence belongs to me.",
+  );
 });
 
 it("shows outline toggle feedback before generation in every view without starting an agent turn", async () => {
@@ -787,7 +839,7 @@ it("keeps writing and pane controls usable on a phone-sized screen", async () =>
   const { store, assistant } = setup();
   await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
   await screen.getByRole("button", { name: "Hide projects" }).click();
-  await screen.getByRole("textbox", { name: "Your writing" }).fill("A thought on the move.");
+  await typeBody(screen.getByRole("textbox", { name: "Your writing" }), "A thought on the move.");
   await screen.getByRole("button", { name: "Show context, todos, and designer" }).click();
   await screen.getByRole("textbox", { name: "Your intent" }).fill("Keep this thought.");
   await screen.getByRole("button", { name: "Close right pane" }).click();

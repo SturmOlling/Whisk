@@ -36,9 +36,11 @@ function textContent(block: WritingBlock): JSONContent[] {
   return content;
 }
 
-export function writingEditorContent(blocks: readonly WritingBlock[]): JSONContent {
+export function writingEditorContent(
+  document: Pick<WritingDocument, "title" | "blocks">,
+): JSONContent {
   const content: JSONContent[] = [];
-  for (const block of blocks) {
+  for (const block of document.blocks) {
     const paragraph = { type: "paragraph", content: textContent(block) };
     if (block.kind === "bullet" || block.kind === "number") {
       const type = block.kind === "bullet" ? "bulletList" : "orderedList";
@@ -70,7 +72,16 @@ export function writingEditorContent(blocks: readonly WritingBlock[]): JSONConte
         content: textContent(block),
       });
   }
-  return { type: "doc", content: content.length ? content : [{ type: "paragraph" }] };
+  return {
+    type: "doc",
+    content: [
+      {
+        type: "writingTitle",
+        ...(document.title ? { content: [{ type: "text", text: document.title }] } : {}),
+      },
+      ...(content.length ? content : [{ type: "paragraph" }]),
+    ],
+  };
 }
 
 export function writingEditorBlocks(doc: ProseMirrorNode): WritingBlock[] {
@@ -115,15 +126,20 @@ export function writingEditorBlocks(doc: ProseMirrorNode): WritingBlock[] {
         ),
       );
   };
-  visit(doc);
+  // The title shares the editor while body offsets and formatting start below it.
+  doc.forEach((node, _offset, index) => {
+    if (index > 0) visit(node);
+  });
   return blocks.length ? blocks : [{ kind: "paragraph", text: "" }];
 }
 
 export function writingOffsetAt(doc: ProseMirrorNode, position: number): number {
-  if (position <= 0) return 0;
+  const titleSize = doc.firstChild!.nodeSize;
+  if (position <= titleSize) return 0;
   let offset = 0;
   let result: number | null = null;
   doc.descendants((node, start) => {
+    if (start < titleSize) return false;
     if (!node.isTextblock) return true;
     if (position >= start + 1 && position <= start + node.nodeSize - 1)
       result = offset + node.textBetween(0, Math.max(0, position - start - 1), "", "\n").length;
