@@ -1389,17 +1389,20 @@
   position: fixed;
   inset: 0 0 auto;
   z-index: 30;
-  height: 180px;
+  height: 200px;
   pointer-events: none;
-  /* The titlebar's warm tone at the top, then a long, eased falloff. */
+  /*
+   * A soft band in the titlebar's warm tone, then an eased falloff. An edgeless
+   * ramp as light as the titlebar reads as plain paper, so the band holds first.
+   */
   --whisk-shade: color-mix(in srgb, var(--whisk-ink) 40%, #c2c79a);
   background: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--whisk-shade) 9%, transparent),
-    color-mix(in srgb, var(--whisk-shade) 7.5%, transparent) 28px,
-    color-mix(in srgb, var(--whisk-shade) 5%, transparent) 60px,
-    color-mix(in srgb, var(--whisk-shade) 2.5%, transparent) 100px,
-    color-mix(in srgb, var(--whisk-shade) 0.8%, transparent) 140px,
+    color-mix(in srgb, var(--whisk-shade) 15%, transparent),
+    color-mix(in srgb, var(--whisk-shade) 13%, transparent) 40px,
+    color-mix(in srgb, var(--whisk-shade) 8%, transparent) 75px,
+    color-mix(in srgb, var(--whisk-shade) 3.5%, transparent) 115px,
+    color-mix(in srgb, var(--whisk-shade) 1%, transparent) 155px,
     transparent
   );
   opacity: 0;
