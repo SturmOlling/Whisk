@@ -9,6 +9,7 @@ import {
   type PointerEvent,
 } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { APP_BUILD_TIME, APP_VERSION } from "../branding";
 import { randomUUID } from "../lib/utils";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { useMediaQuery } from "../hooks/useMediaQuery";
@@ -66,6 +67,16 @@ import { WritingSelectionToolbar } from "./WritingSelectionToolbar";
 const EMPTY_FILE_STATUS: Readonly<Record<string, WritingFileStatus>> = {};
 const noFileStatus = () => EMPTY_FILE_STATUS;
 const noFileSubscription = () => () => {};
+
+function formatBuildTimecode(iso: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+const BUILD_TIMECODE = formatBuildTimecode(APP_BUILD_TIME);
 
 export interface WritingAssistant {
   readonly busy: boolean;
@@ -582,8 +593,6 @@ export function WritingWorkspace({
           data-whisk-feature
         />
       )}
-      {/* Letters' resting edge: a soft shade that becomes the titlebar when the chrome returns. */}
-      <div className="whisk-horizon" aria-hidden="true" data-visible={!controlsVisible} />
       <a className="whisk-skip" href="#whisk-writing">
         Skip to writing
       </a>
@@ -672,9 +681,15 @@ export function WritingWorkspace({
                 ? "Files with browser recovery"
                 : "Saved on this browser"}
             </span>
-            <a href="https://github.com/SturmOlling/Whisk" target="_blank" rel="noreferrer">
-              An open place to write <ArrowUpRight size={13} />
-            </a>
+            <span className="whisk-build-meta">
+              <span>v{APP_VERSION}</span>
+              {BUILD_TIMECODE && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <time dateTime={APP_BUILD_TIME}>{BUILD_TIMECODE}</time>
+                </>
+              )}
+            </span>
           </div>
         </WritingPane>
       )}

@@ -304,6 +304,7 @@ export default defineConfig(({ command }) => {
     (command === "build" && !builtDev
       ? resolveTaggedSourceVersion(`${import.meta.dirname}/../..`, pkg.version)
       : pkg.version);
+  const configuredAppBuildTime = process.env.APP_BUILD_TIME?.trim() || new Date().toISOString();
   return {
     run: {
       tasks: {
@@ -372,6 +373,7 @@ export default defineConfig(({ command }) => {
       "import.meta.env.T3CODE_FEATURE_SECRETS": JSON.stringify(configuredFeatureSecrets),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
+      "import.meta.env.APP_BUILD_TIME": JSON.stringify(configuredAppBuildTime),
     },
     resolve: {
       tsconfigPaths: true,

@@ -34,7 +34,7 @@ write, and present their work while leaving them in control of their words.
 
 1. **Letters:** white paper, black text, simple and quiet. Just the author and the
    text. Typography, colors, and related preferences belong in settings. At rest,
-   a soft shade replaces the titlebar and lines dissolve at the page edges. The
+   the titlebar fades with the chrome and lines dissolve at the page edges. The
    stored view key stays `sparse` so existing drafts and backups keep loading.
 2. **Designed:** preview the text as its audience will see it, using the document's
    design preferences.

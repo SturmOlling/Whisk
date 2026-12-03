@@ -2,6 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { WritingWorkspace, type WritingAssistant } from "./WritingWorkspace";
+import { APP_BUILD_TIME, APP_VERSION } from "../branding";
 import {
   applyHighlightReply,
   assistanceSource,
@@ -655,7 +656,7 @@ it("fades only over the Letters writing page and keeps every feature area visibl
   }
 });
 
-it("softens Letters' top edge at rest and fades the titlebar back in with the chrome", async () => {
+it("dissolves Letters' page edges at rest, fades the titlebar with the chrome, and shows build metadata", async () => {
   await page.viewport(1440, 770);
   // A desktop window's caption strip, as the window controls overlay reports it.
   Object.defineProperty(navigator, "windowControlsOverlay", {
@@ -670,6 +671,15 @@ it("softens Letters' top edge at rest and fades the titlebar back in with the ch
   try {
     const { store, assistant } = setup();
     await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
+    const meta = screen.container.querySelector(".whisk-build-meta");
+    expect(meta?.textContent).toContain(`v${APP_VERSION}`);
+    expect(meta?.querySelector("time")?.getAttribute("datetime")).toBe(APP_BUILD_TIME);
+    expect(meta?.querySelector("time")?.textContent).toMatch(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+    );
+    expect(screen.container.querySelector(".whisk-sidebar-bottom a")).toBeNull();
+    expect(screen.container.querySelector(".whisk-horizon")).toBeNull();
+
     // CSS transitions run on real time; let the 175ms fade finish before reading the edge.
     const realTimeout = globalThis.setTimeout;
     const edge = async () => {
@@ -680,19 +690,16 @@ it("softens Letters' top edge at rest and fades the titlebar back in with the ch
     const editor = screen.getByRole("textbox", { name: "Your writing" });
     const canvas = page.elementLocator(screen.container.querySelector(".whisk-canvas")!);
     const band = page.elementLocator(screen.container.querySelector(".whisk-native-titlebar")!);
-    const horizon = page.elementLocator(screen.container.querySelector(".whisk-horizon")!);
 
     await editor.click();
     await userEvent.hover(editor);
     await act(() => vi.advanceTimersByTime(1_200));
     await expect.element(band).toHaveStyle({ opacity: "0", transitionDuration: "0.175s" });
-    await expect.element(horizon).toHaveStyle({ opacity: "1", transitionDuration: "0.175s" });
     await expect.element(canvas).toHaveStyle({ transitionDuration: "0.175s" });
     expect(await edge()).toBe("56px");
 
     await userEvent.hover(band);
     await expect.element(band).toHaveStyle({ opacity: "1" });
-    await expect.element(horizon).toHaveStyle({ opacity: "0" });
     expect(await edge()).toBe("0px");
 
     for (const view of ["Designed", "Review"] as const) {
@@ -700,7 +707,6 @@ it("softens Letters' top edge at rest and fades the titlebar back in with the ch
       await userEvent.hover(canvas);
       await act(() => vi.advanceTimersByTime(5_000));
       await expect.element(band).toHaveStyle({ opacity: "1" });
-      await expect.element(horizon).toHaveStyle({ opacity: "0" });
       expect(await edge()).toBe("0px");
     }
   } finally {
