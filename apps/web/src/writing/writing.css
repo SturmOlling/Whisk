@@ -377,10 +377,6 @@
   letter-spacing: -0.15px;
   overflow: hidden;
 }
-.whisk-editor:focus-visible {
-  box-shadow: -3px 0 #dce4d7;
-  outline: none;
-}
 .whisk-editor::placeholder {
   color: #b7beb0;
 }
