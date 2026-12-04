@@ -180,6 +180,7 @@ export function ReviewText({
     <div
       className="whisk-review-text"
       aria-label="Review text"
+      data-whisk-find=""
       onPointerUp={(event) => inspectSelection(event.currentTarget)}
       onKeyUp={(event) => inspectSelection(event.currentTarget)}
     >

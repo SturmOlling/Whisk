@@ -1,6 +1,7 @@
 /* oxlint-disable shadcn/no-unknown-classes -- This feature supplies its own classes in writing.css. */
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   useSyncExternalStore,
@@ -10,7 +11,7 @@ import {
 } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { APP_BUILD_TIME, APP_VERSION } from "../branding";
-import { randomUUID } from "../lib/utils";
+import { isMacPlatform, randomUUID } from "../lib/utils";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "../hooks/useResizableWidth";
@@ -27,6 +28,7 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  Search,
   Settings2,
   ListTree,
   X,
@@ -63,6 +65,8 @@ import type { WritingFolderActions } from "./useWritingFiles";
 import type { WritingFileStatus } from "./writing.files";
 import { WritingEditor, type WritingEditorHandle } from "./WritingEditor";
 import { WritingSelectionToolbar } from "./WritingSelectionToolbar";
+import { WritingFindBar } from "./WritingFindBar";
+import { clearWritingFind, collectWritingFindRanges, paintWritingFind } from "./writing.find";
 
 const EMPTY_FILE_STATUS: Readonly<Record<string, WritingFileStatus>> = {};
 const noFileStatus = () => EMPTY_FILE_STATUS;
@@ -109,13 +113,13 @@ function visibleArea(container: Element) {
   return { inset, top: top + inset, bottom, height: bottom - top - inset };
 }
 
-function isVisible(target: Element, container: Element) {
+function isVisible(target: Element | Range, container: Element) {
   const box = target.getBoundingClientRect();
   const view = visibleArea(container);
   return box.top >= view.top && Math.min(box.bottom, box.top + view.height) <= view.bottom;
 }
 
-function reveal(target: Element, container: Element) {
+function reveal(target: Element | Range, container: Element) {
   const box = target.getBoundingClientRect();
   const view = visibleArea(container);
   container.scrollTo({
@@ -309,6 +313,19 @@ export function WritingWorkspace({
     edit?: boolean;
   } | null>(null);
   const [todoDraft, setTodoDraft] = useState({ documentId: "", text: "" });
+  // Find works over whatever text the current view shows. Navigation scrolls; edits only repaint.
+  const [find, setFind] = useState({
+    open: false,
+    query: "",
+    index: 0,
+    focusRequest: 0,
+    navigation: 0,
+  });
+  const [findCount, setFindCount] = useState(0);
+  const findRanges = useRef<Range[]>([]);
+  const findReturnFocus = useRef<HTMLElement | null>(null);
+  const findRevealed = useRef("");
+  const pageRef = useRef<HTMLElement>(null);
   const panelBeforeReview = useRef<WritingWorkspaceState["rightPanel"]>(null);
   const appRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<WritingEditorHandle>(null);
@@ -411,7 +428,119 @@ export function WritingWorkspace({
     settingsOpen ||
     agentSettingsOpen ||
     projectDialogOpen ||
+    find.open ||
     pendingSelection !== null;
+  const findIndex = findCount ? Math.min(find.index, findCount - 1) : 0;
+  const openFind = () => {
+    if (settingsOpen || agentSettingsOpen || projectDialogOpen) return;
+    const focused = window.document.activeElement;
+    if (!find.open && focused instanceof HTMLElement) findReturnFocus.current = focused;
+    // On narrow screens the panes cover the page, and with it every match.
+    if (window.matchMedia("(max-width: 850px)").matches)
+      store.update((state) => ({ ...state, rightPanel: null, leftOpen: false }));
+    setFind((current) => ({
+      ...current,
+      open: true,
+      focusRequest: current.focusRequest + 1,
+      navigation: current.navigation + 1,
+    }));
+  };
+  const stepFind = (delta: number) => {
+    if (!findCount) return;
+    setFind((current) => ({
+      ...current,
+      index: (Math.min(current.index, findCount - 1) + delta + findCount) % findCount,
+      navigation: current.navigation + 1,
+    }));
+  };
+  const closeFind = () => {
+    const active = findRanges.current[findIndex];
+    setFind((current) => ({ ...current, open: false }));
+    // Like a browser's find, closing leaves the author on the match in the editable views.
+    if (active && workspace.view !== "review") editorRef.current?.selectRange(active);
+    else if (findReturnFocus.current?.isConnected) findReturnFocus.current.focus();
+    else editorRef.current?.focus();
+  };
+  const onFindShortcut = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    const mod = isMacPlatform(navigator.platform)
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey;
+    if (!mod || event.altKey || event.isComposing) return;
+    const key = event.key.toLowerCase();
+    if (key === "f" && !event.shiftKey) {
+      event.preventDefault();
+      openFind();
+    } else if (key === "g" && find.open) {
+      event.preventDefault();
+      stepFind(event.shiftKey ? -1 : 1);
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the find shortcuts while the writing workspace is open
+  useEffect(() => {
+    const listener = (event: globalThis.KeyboardEvent) => onFindShortcut(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+  const paintFind = useEffectEvent(() =>
+    paintWritingFind(findRanges.current, findRanges.current[findIndex] ?? null),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collects matches in the shown view and repaints them as the text changes
+  useEffect(() => {
+    const root = pageRef.current;
+    if (!find.open || !root || !find.query.trim()) {
+      findRanges.current = [];
+      setFindCount(0);
+      clearWritingFind();
+      return;
+    }
+    const update = () => {
+      findRanges.current = collectWritingFindRanges(root, find.query);
+      setFindCount(findRanges.current.length);
+      paintFind();
+    };
+    update();
+    let frame: number | null = null;
+    const observer = new MutationObserver(() => {
+      if (frame === null)
+        frame = requestAnimationFrame(() => {
+          frame = null;
+          update();
+        });
+    });
+    observer.observe(root, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["hidden"],
+    });
+    return () => {
+      observer.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+      clearWritingFind();
+    };
+  }, [
+    find.open,
+    find.query,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each view shows different text, so matches are collected again from the new page.
+    workspace.view,
+    document.id,
+  ]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- repaints the current match when the author steps through matches
+  useEffect(
+    () => paintFind(),
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The painter reads the latest ranges; a new current match or match count is what needs repainting.
+    [findIndex, findCount],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to the current match after a search, a step, or a view change, but not while the author types
+  useEffect(() => {
+    const key = `${find.navigation}:${workspace.view}`;
+    const active = findRanges.current[findIndex];
+    const canvas = pageRef.current?.closest(".whisk-canvas");
+    if (!find.open || findRevealed.current === key || !active || !canvas) return;
+    findRevealed.current = key;
+    if (!isVisible(active, canvas)) reveal(active, canvas);
+  }, [find.open, find.navigation, workspace.view, findIndex]);
   const openNote = (id: string, edit = false) => {
     setSelection(null);
     if (workspace.view !== "review") setView("review");
@@ -730,6 +859,14 @@ export function WritingWorkspace({
           </div>
           <div className="whisk-toolbar-end">
             <Tool
+              label="Find in document"
+              active={find.open}
+              hint={`Find (${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl+"}F)`}
+              onClick={() => (find.open ? closeFind() : openFind())}
+            >
+              <Search size={17} />
+            </Tool>
+            <Tool
               label="Shadow outline"
               active={workspace.includeOutline}
               hint={workspace.includeOutline ? "Hide shadow outline" : "Show shadow outline"}
@@ -762,6 +899,25 @@ export function WritingWorkspace({
             </Tool>
           </div>
         </header>
+        {find.open && (
+          <WritingFindBar
+            query={find.query}
+            count={findCount}
+            index={findIndex}
+            focusRequest={find.focusRequest}
+            onQueryChange={(query) =>
+              setFind((current) => ({
+                ...current,
+                query,
+                index: 0,
+                navigation: current.navigation + 1,
+              }))
+            }
+            onNext={() => stepFind(1)}
+            onPrevious={() => stepFind(-1)}
+            onClose={closeFind}
+          />
+        )}
 
         {(saveError || importError || fileStatus?.phase === "error") && (
           <div className="whisk-notice" role="alert" data-whisk-feature>
@@ -815,7 +971,7 @@ export function WritingWorkspace({
               <span>Select text to highlight, note, or act.</span>
             </div>
           )}
-          <article className="whisk-page">
+          <article className="whisk-page" ref={pageRef}>
             {workspace.view === "designed" && (
               <div className="whisk-design-kicker">
                 {document.design.destination || "A work in progress"}

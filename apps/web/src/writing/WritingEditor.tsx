@@ -7,6 +7,7 @@ import { Plugin, Selection, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { WritingBlock, WritingDocument } from "./writing.logic";
 import type { WritingSelection } from "./WritingReview";
+import { WRITING_FIND_IGNORE, WRITING_FIND_SCOPE } from "./writing.find";
 import { writingEditorBlocks, writingEditorContent, writingOffsetAt } from "./writing.format";
 
 const WritingDocumentNode = Node.create({
@@ -81,6 +82,8 @@ const extensions = [
 
 export interface WritingEditorHandle {
   focus: () => void;
+  /** Selects a found passage, so closing find leaves the author on it. */
+  selectRange: (range: Range) => void;
   format: (kind: WritingBlock["kind"] | "bold" | "italic") => void;
 }
 
@@ -156,6 +159,7 @@ export function WritingEditor({
         "aria-label": "Your writing",
         "aria-multiline": "true",
         spellcheck: "true",
+        [WRITING_FIND_SCOPE]: "",
       },
       decorations: ({ doc }) =>
         audience
@@ -165,6 +169,7 @@ export function WritingEditor({
                 (view) => {
                   const element = view.dom.ownerDocument.createElement("p");
                   element.className = "whisk-audience";
+                  element.setAttribute(WRITING_FIND_IGNORE, "");
                   element.textContent = `For ${audience}`;
                   return element;
                 },
@@ -201,6 +206,12 @@ export function WritingEditor({
     () => ({
       focus: () => {
         editor?.commands.focus();
+      },
+      selectRange: (range) => {
+        if (!editor || !editor.view.dom.contains(range.startContainer)) return;
+        const from = editor.view.posAtDOM(range.startContainer, range.startOffset);
+        const to = editor.view.posAtDOM(range.endContainer, range.endOffset);
+        editor.chain().focus(null, { scrollIntoView: false }).setTextSelection({ from, to }).run();
       },
       format: (kind) => {
         if (!editor) return;

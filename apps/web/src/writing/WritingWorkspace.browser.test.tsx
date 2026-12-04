@@ -9,6 +9,7 @@ import {
   createWritingStore,
   documentMarkdown,
   newWritingAnnotation,
+  plainWritingBlocks,
 } from "./writing.logic";
 import { createWritingFiles, type WritingFileApi } from "./writing.files";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
@@ -908,4 +909,101 @@ it("keeps writing and pane controls usable on a phone-sized screen", async () =>
     .toHaveTextContent("A thought on the move.");
   const app = screen.container.querySelector(".whisk-app")!;
   expect(app.scrollWidth).toBeLessThanOrEqual(390);
+});
+
+it("finds text in every view without changing it and leaves the author on the match", async () => {
+  await page.viewport(1440, 900);
+  const { store, assistant } = setup();
+  const text = "Apples and pears.\nMore apples here.";
+  store.updateDocument(store.getSnapshot().workspace.activeDocumentId, (current) => ({
+    ...current,
+    title: "Fruit",
+    text,
+    blocks: plainWritingBlocks(text),
+    design: { ...current.design, audience: "apple growers" },
+  }));
+  await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
+  const editor = screen.getByRole("textbox", { name: "Your writing" });
+  await expect.element(editor.getByText("More apples here.")).toBeVisible();
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
+  const findShortcut = `{${mod}>}f{/${mod}}`;
+  const active = () => [...(CSS.highlights.get("whisk-find-active") ?? [])][0]?.toString();
+  const highlighted = () => CSS.highlights.get("whisk-find")?.size ?? 0;
+  const count = () => screen.container.querySelector(".whisk-find-count")?.textContent;
+
+  await page.elementLocator(editor.element().querySelector("p")!).click();
+  await userEvent.keyboard(findShortcut);
+  const search = screen.getByRole("searchbox", { name: "Find in document" });
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("APPLE");
+  await expect.poll(count).toBe("1/2");
+  expect(active()).toBe("Apple");
+  expect(highlighted()).toBe(1);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(count).toBe("2/2");
+  expect(active()).toBe("apple");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  await expect.poll(count).toBe("1/2");
+
+  // Review and Designed search their own text; Designed's audience line is not the writing.
+  for (const view of ["Review", "Designed"] as const) {
+    await screen.getByRole("button", { name: view, exact: true }).click();
+    await expect.poll(count).toBe("1/2");
+    expect(active()).toBe("Apple");
+  }
+  await expect.element(screen.getByText("For apple growers")).toBeVisible();
+  await screen.getByRole("button", { name: "Letters", exact: true }).click();
+
+  // Edits repaint the matches without taking focus from the writing.
+  await page.elementLocator(editor.element().querySelectorAll("p")[1]!).click();
+  await userEvent.keyboard("{End} One more apple.");
+  await expect.poll(count).toBe("1/3");
+  expect(editor.element().contains(window.document.activeElement)).toBe(true);
+
+  await userEvent.keyboard(findShortcut);
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("zebra");
+  await expect.element(screen.getByText("No matches")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
+  await search.fill("apple");
+  await expect.poll(count).toBe("1/3");
+  await screen.getByRole("button", { name: "Next match" }).click();
+  await expect.poll(count).toBe("2/3");
+
+  // Find keeps the chrome awake in Letters, like an open dialog.
+  {
+    using _timers = fakeTimers();
+    await userEvent.hover(editor);
+    await act(() => vi.advanceTimersByTime(5_000));
+    await expect
+      .element(page.elementLocator(screen.container.querySelector(".whisk-toolbar")!))
+      .toHaveAttribute("data-visible", "true");
+  }
+
+  await search.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+  expect(CSS.highlights.has("whisk-find")).toBe(false);
+  expect(window.getSelection()?.toString()).toBe("apple");
+  expect(editor.element().contains(window.document.activeElement)).toBe(true);
+  // Escape in find closes only find, not the panes.
+  await expect
+    .element(screen.getByRole("complementary", { name: "Projects and files" }))
+    .toBeVisible();
+  expect(store.getSnapshot().workspace.documents[0]!.text).toBe(
+    "Apples and pears.\nMore apples here. One more apple.",
+  );
+
+  // On a phone the panes cover the page, so find makes room for the text it highlights.
+  await page.viewport(390, 760);
+  await expect
+    .element(screen.getByRole("complementary", { name: "Projects and files" }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Find in document" }).click();
+  await expect.element(search).toHaveFocus();
+  await expect
+    .element(screen.getByRole("complementary", { name: "Projects and files" }))
+    .not.toBeInTheDocument();
+  // Reopening keeps the query and the author's place in it.
+  await expect.poll(count).toBe("2/3");
 });

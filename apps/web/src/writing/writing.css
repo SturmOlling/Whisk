@@ -442,6 +442,84 @@
 .whisk-highlight-comment[aria-current="true"] {
   background: #b9cdf6;
 }
+/* Find: painted with CSS highlights so the text and its undo history never change. */
+::highlight(whisk-find) {
+  background-color: #f6d7b0;
+  color: inherit;
+}
+::highlight(whisk-find-active) {
+  background-color: #ee9a3a;
+  color: #20251f;
+}
+.whisk-find {
+  position: absolute;
+  top: 71px;
+  right: 23px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: min(340px, calc(100% - 32px));
+  padding: 4px 4px 4px 10px;
+  background: var(--whisk-paper, #fff);
+  border: 1px solid var(--whisk-border);
+  border-radius: 9px;
+  box-shadow: 0 8px 24px rgb(32 37 31 / 0.12);
+  color: #667063;
+  transition: opacity 0.15s;
+}
+@starting-style {
+  .whisk-find {
+    opacity: 0;
+  }
+}
+.whisk-find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--whisk-ink);
+  font-size: 13px;
+}
+.whisk-find input::-webkit-search-cancel-button {
+  display: none;
+}
+.whisk-find input:focus-visible {
+  outline: none;
+}
+.whisk-find:has(input:focus-visible) {
+  border-color: var(--whisk-green);
+}
+.whisk-find-count {
+  min-width: 34px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+.whisk-find-count[data-empty] {
+  color: #a1502c;
+}
+.whisk-find .whisk-tool {
+  width: 26px;
+  height: 26px;
+}
+.whisk-find .whisk-tool:disabled {
+  opacity: 0.4;
+}
+@media (prefers-reduced-motion: reduce) {
+  .whisk-find {
+    transition: none;
+  }
+}
+@container (max-width: 440px) {
+  .whisk-find {
+    top: 69px;
+    right: 16px;
+  }
+}
 .whisk-section-heading {
   display: flex;
   align-items: center;
