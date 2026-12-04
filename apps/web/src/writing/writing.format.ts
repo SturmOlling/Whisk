@@ -149,43 +149,70 @@ export function writingOffsetAt(doc: ProseMirrorNode, position: number): number 
   return result ?? Math.max(0, offset - 1);
 }
 
+type MarkdownInline = {
+  type: string;
+  value?: string | undefined;
+  children?: readonly MarkdownInline[] | undefined;
+  position?:
+    | { start: { offset?: number | undefined }; end: { offset?: number | undefined } }
+    | undefined;
+};
+
 export function documentFromMarkdown(markdown: string, document: WritingDocument): WritingDocument {
   const tree = fromMarkdown(markdown);
   const blocks: WritingBlock[] = [];
   let title = document.title;
-  const inline = (node: {
-    type: string;
-    value?: string | undefined;
-    children?: readonly { type: string }[] | undefined;
-    position?:
-      | { start: { offset?: number | undefined }; end: { offset?: number | undefined } }
-      | undefined;
-  }): string => {
-    if (node.type === "break") return "\n";
-    if (
-      ["strong", "emphasis", "link", "image", "inlineCode", "html"].includes(node.type) &&
-      node.position
-    )
-      return markdown.slice(node.position.start.offset, node.position.end.offset);
-    return node.value ?? node.children?.map((child) => inline(child)).join("") ?? "";
+  // Bold and italic become formatting; other inline Markdown keeps its source text.
+  const inline = (nodes: readonly MarkdownInline[], separator = "") => {
+    let text = "";
+    const marks: { start: number; end: number; bold: boolean; italic: boolean }[] = [];
+    const visit = (node: MarkdownInline, bold: boolean, italic: boolean) => {
+      if (node.type === "strong" || node.type === "emphasis") {
+        for (const child of node.children ?? [])
+          visit(child, bold || node.type === "strong", italic || node.type === "emphasis");
+        return;
+      }
+      const value =
+        node.type === "break"
+          ? "\n"
+          : ["link", "image", "inlineCode", "html"].includes(node.type) && node.position
+            ? markdown.slice(node.position.start.offset, node.position.end.offset)
+            : node.value;
+      if (value === undefined) {
+        for (const child of node.children ?? []) visit(child, bold, italic);
+        return;
+      }
+      const start = text.length;
+      text += value;
+      if (!value || (!bold && !italic)) return;
+      const previous = marks.at(-1);
+      if (previous?.end === start && previous.bold === bold && previous.italic === italic)
+        previous.end = text.length;
+      else marks.push({ start, end: text.length, bold, italic });
+    };
+    nodes.forEach((node, index) => {
+      if (index) text += separator;
+      visit(node, false, false);
+    });
+    return { text, ...(marks.length ? { marks } : {}) };
   };
   tree.children.forEach((node, index) => {
     if (node.type === "heading") {
-      if (index === 0 && node.depth === 1) title = inline(node);
+      if (index === 0 && node.depth === 1) title = inline(node.children).text;
       else
         blocks.push({
           kind: node.depth <= 3 ? (`h${node.depth}` as "h1" | "h2" | "h3") : "h3",
-          text: inline(node),
+          ...inline(node.children),
         });
     } else if (node.type === "list") {
       for (const [index, item] of node.children.entries())
         blocks.push({
           kind: node.ordered ? "number" : "bullet",
-          text: item.children.map((child) => inline(child)).join("\n"),
+          ...inline(item.children, "\n"),
           ...(node.ordered ? { numberStart: (node.start ?? 1) + index } : {}),
         });
     } else if (node.type === "blockquote") {
-      for (const child of node.children) blocks.push({ kind: "quote", text: inline(child) });
+      for (const child of node.children) blocks.push({ kind: "quote", ...inline([child]) });
     } else if (node.type === "paragraph") {
       const subtitle =
         node.children.length === 1 && node.children[0]?.type === "emphasis"
@@ -193,7 +220,7 @@ export function documentFromMarkdown(markdown: string, document: WritingDocument
           : null;
       blocks.push({
         kind: subtitle ? "subtitle" : "paragraph",
-        text: subtitle ? subtitle.children.map((child) => inline(child)).join("") : inline(node),
+        ...inline(subtitle ? subtitle.children : node.children),
       });
     } else if (node.position)
       blocks.push({
