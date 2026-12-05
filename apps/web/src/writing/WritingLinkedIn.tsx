@@ -1,6 +1,18 @@
 /* oxlint-disable shadcn/no-unknown-classes -- Writing controls use the feature stylesheet. */
 import { useState } from "react";
-import { ArrowDown, ArrowUp, Copy, Plus, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Globe2,
+  Linkedin,
+  MessageSquare,
+  Plus,
+  Repeat2,
+  ThumbsUp,
+  UserRound,
+  X,
+} from "lucide-react";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { randomUUID } from "../lib/utils";
 import { WRITING_FIND_SCOPE } from "./writing.find";
@@ -8,43 +20,13 @@ import {
   LINKEDIN_FIELD_LENGTH,
   LINKEDIN_FIELD_LIMIT,
   LINKEDIN_POST_LIMIT,
-  linkedInTextStyles,
+  linkedInFieldText,
   type LinkedInPostField,
   type LinkedInPostSettings,
 } from "./writing.linkedin";
+import { LinkedInStyleOptions } from "./WritingDesignPalette";
 
-const symbols = [
-  ["💡", "Light bulb"],
-  ["📌", "Pushpin"],
-  ["✨", "Sparkles"],
-  ["✓", "Check mark"],
-  ["•", "Bullet"],
-  ["→", "Arrow"],
-  [":-)", "Smiley"],
-  ["---", "ASCII divider"],
-  ["───", "Line divider"],
-] as const;
-
-export function LinkedInSymbolPicker({ onInsert }: { onInsert: (symbol: string) => void }) {
-  return (
-    <select
-      aria-label="Insert symbol"
-      value=""
-      onChange={(event) => onInsert(event.currentTarget.value)}
-    >
-      <option value="" disabled>
-        Insert symbol
-      </option>
-      {symbols.map(([symbol, name]) => (
-        <option key={symbol} value={symbol}>
-          {symbol} {name}
-        </option>
-      ))}
-    </select>
-  );
-}
-
-export function WritingLinkedInSettings({
+export function WritingLinkedInFields({
   settings,
   onChange,
   onNewPost,
@@ -65,27 +47,6 @@ export function WritingLinkedInSettings({
 
   return (
     <div className="whisk-linkedin-settings">
-      <label>
-        <input
-          type="checkbox"
-          checked={settings.includeTitle}
-          onChange={(event) => onChange({ ...settings, includeTitle: event.target.checked })}
-        />
-        Include document title
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={settings.unicodeEmphasis}
-          onChange={(event) => onChange({ ...settings, unicodeEmphasis: event.target.checked })}
-        />
-        Convert bold and italic in the draft
-      </label>
-      <p className="whisk-panel-hint">
-        Unicode styles replace letters. Screen readers and search may handle those letters
-        differently.
-      </p>
-      <h3>Post fields</h3>
       <p className="whisk-panel-hint">
         Add recurring sections above or below the draft. Reusing the format keeps each field’s
         prefix and style.
@@ -126,12 +87,6 @@ export function WritingLinkedInSettings({
               onChange={(event) => updateField(field.id, { decoration: event.target.value })}
             />
           </label>
-          <LinkedInSymbolPicker
-            onInsert={(symbol) => {
-              const decoration = `${field.decoration}${symbol} `;
-              if (decoration.length <= LINKEDIN_FIELD_LENGTH) updateField(field.id, { decoration });
-            }}
-          />
           <label className="whisk-field">
             <span>Field text</span>
             <textarea
@@ -141,21 +96,11 @@ export function WritingLinkedInSettings({
               onChange={(event) => updateField(field.id, { text: event.target.value })}
             />
           </label>
-          <label className="whisk-field">
-            <span>Field style</span>
-            <select
-              value={field.style}
-              onChange={(event) =>
-                updateField(field.id, { style: event.target.value as LinkedInPostField["style"] })
-              }
-            >
-              {Object.entries(linkedInTextStyles).map(([style, label]) => (
-                <option key={style} value={style}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <LinkedInStyleOptions
+            label="Field style"
+            value={field.style}
+            onChange={(style) => updateField(field.id, { style })}
+          />
           <div className="whisk-linkedin-actions">
             <button
               type="button"
@@ -214,7 +159,7 @@ export function WritingLinkedInSettings({
   );
 }
 
-export function WritingLinkedInPreview({ text }: { text: string }) {
+export function WritingLinkedInCopy({ text }: { text: string }) {
   const [copy, setCopy] = useState<{ text: string; message: string }>();
   const count = text.length;
   const over = count - LINKEDIN_POST_LIMIT;
@@ -223,14 +168,11 @@ export function WritingLinkedInPreview({ text }: { text: string }) {
       await writeTextToClipboard(text, "LinkedIn post");
       setCopy({ text, message: "Post copied" });
     } catch {
-      setCopy({ text, message: "Could not copy. Select and copy the preview text." });
+      setCopy({ text, message: "Could not copy. Copy the text from Destination." });
     }
   }
   return (
-    <section className="whisk-linkedin-preview" aria-label="LinkedIn post preview">
-      <p className="whisk-linkedin-text" {...(text ? { [WRITING_FIND_SCOPE]: "" } : {})}>
-        {text || "Start writing or add a post field in Designer."}
-      </p>
+    <div className="whisk-linkedin-copy-tools">
       <div className="whisk-linkedin-copy">
         <span data-over={over > 0}>
           {over > 0
@@ -249,6 +191,58 @@ export function WritingLinkedInPreview({ text }: { text: string }) {
       <span className="whisk-linkedin-copy-status" role="status">
         {copy?.text === text ? copy.message : ""}
       </span>
-    </section>
+    </div>
   );
+}
+
+export function WritingLinkedInFeedHeader() {
+  return (
+    <header className="whisk-linkedin-byline">
+      <div className="whisk-linkedin-avatar" aria-hidden="true">
+        <UserRound size={21} />
+      </div>
+      <div>
+        <strong>Your post</strong>
+        <span>
+          <Globe2 size={12} aria-hidden="true" /> Public feed preview
+        </span>
+      </div>
+      <Linkedin className="whisk-linkedin-brand" size={19} aria-hidden="true" />
+    </header>
+  );
+}
+
+export function WritingLinkedInFeedFooter() {
+  return (
+    <footer className="whisk-linkedin-engagement" aria-hidden="true">
+      <span>
+        <ThumbsUp size={15} /> Like
+      </span>
+      <span>
+        <MessageSquare size={15} /> Comment
+      </span>
+      <span>
+        <Repeat2 size={16} /> Repost
+      </span>
+    </footer>
+  );
+}
+
+export function WritingLinkedInFieldPreview({
+  fields,
+  position,
+}: {
+  fields: readonly LinkedInPostField[];
+  position: LinkedInPostField["position"];
+}) {
+  return fields
+    .filter((field) => field.position === position)
+    .map((field) => {
+      const text = linkedInFieldText(field);
+      return text.trim() ? (
+        <p key={field.id} className="whisk-linkedin-text" {...{ [WRITING_FIND_SCOPE]: "" }}>
+          {text}
+        </p>
+      ) : null;
+    });
 }

@@ -438,8 +438,9 @@ it("swaps Designer for Notes in Review and scrolls between highlights and their 
 
   await screen.getByRole("button", { name: "Designed", exact: true }).click();
   await expect
-    .element(panel.getByRole("button", { name: "Designer", exact: true }))
+    .element(screen.getByRole("button", { name: "Icons & styles", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
+  await expect.element(panel).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Review", exact: true }).click();
   await expect.element(panel.getByRole("button", { name: "Notes", exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Close right pane", exact: true }).click();
@@ -476,68 +477,107 @@ it("restores a quiet Letters page after reading notes in Review", async () => {
   expect(store.getSnapshot().workspace.rightPanel).toBe(null);
 });
 
-it("previews, copies, and reuses a LinkedIn post format without replacing the draft", async () => {
+it("edits and styles a post in the LinkedIn feed and reuses the post fields", async () => {
   await page.viewport(1440, 900);
   const { store, storage, assistant } = setup();
   const originalId = store.getSnapshot().workspace.activeDocumentId;
+  store.updateDocument(originalId, (document) => ({ ...document, title: "Working title" }));
   await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
   const editor = screen.getByRole("textbox", { name: "Your writing" });
-  await typeBody(editor, "A short post");
   const editorElement = editor.element();
-  await screen.getByRole("button", { name: "Context", exact: true }).click();
-  await screen.getByRole("button", { name: "Designer", exact: true }).click();
-  const target = screen.getByRole("combobox", { name: "Target" });
-  await target.selectOptions("linkedin");
-  await screen.getByRole("checkbox", { name: "Convert bold and italic in the draft" }).click();
+  await screen.getByRole("button", { name: "Designed", exact: true }).click();
+  const panel = screen.getByRole("group", { name: "Design tabs" });
+  await panel.getByRole("button", { name: "Destination" }).click();
+  const linkedIn = screen.getByRole("button", { name: "LinkedIn post", exact: true });
+  await linkedIn.click();
+  const preview = screen.getByRole("article", { name: "LinkedIn post preview" });
+  await expect.element(preview.getByText("Public feed preview")).toBeVisible();
+  await expect.element(preview.getByText("Working title")).not.toBeVisible();
+  expect(editor.element()).toBe(editorElement);
+  expect(preview.element().contains(editorElement)).toBe(true);
+  await typeBody(editor, "A short post");
+
+  await panel.getByRole("button", { name: "Icons & styles" }).click();
+  const palette = screen.getByRole("region", { name: "Icons and symbols" });
+  expect(palette.element().querySelectorAll("button").length).toBeGreaterThan(90);
+  const findSymbol = palette.getByRole("textbox", { name: "Search icons and symbols" });
+  await findSymbol.fill("rocket");
+  await expect.element(palette.getByRole("button", { name: "Rocket", exact: true })).toBeVisible();
+  await expect.element(palette.getByRole("button", { name: "Pushpin" })).not.toBeInTheDocument();
+  await findSymbol.fill("");
+
+  await page.elementLocator(editor.element().querySelector("p")!).click();
+  await userEvent.keyboard(
+    navigator.platform.toLowerCase().includes("mac") ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+  );
+  await screen
+    .getByRole("group", { name: "Draft styles" })
+    .getByRole("button", { name: "Italic", exact: true })
+    .click();
+  await expect
+    .element(page.elementLocator(editor.element().querySelector("[data-whisk-linkedin-style]")!))
+    .toHaveTextContent("A short post");
+  await userEvent.keyboard("{ArrowRight}");
+  await palette.getByRole("button", { name: "Rocket", exact: true }).click();
+
+  await screen.getByText("Post fields", { exact: true }).click();
   await screen.getByRole("button", { name: "Add field" }).click();
   await screen.getByRole("textbox", { name: "Field name" }).fill("Series heading");
-  const field = screen.getByRole("group", { name: "Series heading" });
-  await field.getByRole("combobox", { name: "Insert symbol" }).selectOptions("📌");
+  const field = screen.getByRole("group", { name: "Series heading", exact: true });
+  const fieldId = store.getSnapshot().workspace.documents[0]!.linkedInPost!.fields[0]!.id;
+  await palette.getByRole("combobox", { name: "Insert into" }).selectOptions(fieldId);
+  await palette.getByRole("button", { name: "Pushpin" }).click();
   await field.getByRole("textbox", { name: "Field text" }).fill("Notes 1");
-  await field.getByRole("combobox", { name: "Field style" }).selectOptions("bold");
+  await field
+    .getByRole("group", { name: "Field style" })
+    .getByRole("button", { name: "Bold", exact: true })
+    .click();
+  await expect.element(preview.getByText("📌 𝗡𝗼𝘁𝗲𝘀 𝟭")).toBeVisible();
 
-  await target.selectOptions("page");
-  await expect.element(field).not.toBeInTheDocument();
-  await target.selectOptions("linkedin");
-  await expect.element(field.getByRole("textbox", { name: "Field text" })).toHaveValue("Notes 1");
-  await screen.getByRole("button", { name: "Preview LinkedIn post" }).click();
-  const preview = screen.getByRole("region", { name: "LinkedIn post preview" });
-  const text = "📌 𝗡𝗼𝘁𝗲𝘀 𝟭\n\nA short post";
-  expect(preview.element().querySelector("p")?.textContent).toBe(text);
-  await expect.element(preview.getByText(`${text.length} / 3,000 characters`)).toBeVisible();
+  await panel.getByRole("button", { name: "Destination" }).click();
+  await screen.getByRole("button", { name: "Page", exact: true }).click();
+  await expect.element(preview).not.toBeInTheDocument();
+  await linkedIn.click();
+  const text = "📌 𝗡𝗼𝘁𝗲𝘀 𝟭\n\n𝘈 𝘴𝘩𝘰𝘳𝘵 𝘱𝘰𝘴𝘵🚀";
+  await screen.getByText("Copy-ready text", { exact: true }).click();
+  expect(
+    screen.getByText("Copy-ready text", { exact: true }).element().parentElement?.querySelector("p")
+      ?.textContent,
+  ).toBe(text);
+  await expect.element(screen.getByText(`${text.length} / 3,000 characters`)).toBeVisible();
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   try {
-    await preview.getByRole("button", { name: "Copy post" }).click();
-    await expect.element(preview.getByRole("status")).toHaveTextContent("Post copied");
+    await screen.getByRole("button", { name: "Copy post" }).click();
+    await expect.element(screen.getByRole("status")).toHaveTextContent("Post copied");
     expect(writeText).toHaveBeenCalledWith(text);
   } finally {
     writeText.mockRestore();
   }
 
-  await screen.getByRole("button", { name: "Edit draft" }).click();
-  expect(editor.element()).toBe(editorElement);
-  await editor.click();
-  await userEvent.keyboard(
-    navigator.platform.toLowerCase().includes("mac") ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
-  );
-  await page
-    .getByRole("toolbar", { name: "Format selection" })
-    .getByRole("button", { name: "Italic" })
-    .click();
-  await screen.getByRole("button", { name: "Preview post", exact: true }).click();
-  expect(preview.element().querySelector("p")?.textContent).toContain("𝘈 𝘴𝘩𝘰𝘳𝘵 𝘱𝘰𝘴𝘵");
+  await panel.getByRole("button", { name: "Icons & styles" }).click();
+  await screen.getByText("Post fields", { exact: true }).click();
   await screen.getByRole("button", { name: "New post from this format" }).click();
+  await screen.getByText("Post fields", { exact: true }).click();
   await expect
     .element(field.getByRole("textbox", { name: "Prefix or text art" }))
     .toHaveValue("📌 ");
   await expect.element(field.getByRole("textbox", { name: "Field text" })).toHaveValue("");
   const reloaded = createWritingStore(storage).getSnapshot().workspace;
   const original = reloaded.documents.find((document) => document.id === originalId);
-  expect(original?.text).toBe("A short post");
+  expect(original?.text).toBe("A short post🚀");
+  expect(original?.title).toBe("Working title");
+  expect(original?.blocks[0]?.marks?.[0]?.linkedInStyle).toBe("italic");
   expect(original?.linkedInPost?.fields[0]?.text).toBe("Notes 1");
   expect(
     reloaded.documents.find((document) => document.id === reloaded.activeDocumentId)?.text,
   ).toBe("");
+
+  await page.viewport(390, 844);
+  await panel.getByRole("button", { name: "Destination" }).click();
+  await linkedIn.click();
+  await expect.element(panel).not.toBeInTheDocument();
+  await expect.element(preview).toBeVisible();
+  expect(screen.container.querySelector(".whisk-app")!.scrollWidth).toBeLessThanOrEqual(390);
 });
 
 it("formats selected text beside the selection and preserves headings and lists across views and reload", async () => {
@@ -852,7 +892,11 @@ it("fades only over the Letters writing page and keeps every feature area visibl
     await screen.getByRole("button", { name: view, exact: true }).click();
     await userEvent.hover(page.elementLocator(canvas));
     await act(() => vi.advanceTimersByTime(5_000));
-    for (const control of chrome) {
+    const controls =
+      view === "Designed"
+        ? chrome.with(1, screen.getByRole("complementary", { name: "Design tools" }))
+        : chrome;
+    for (const control of controls) {
       await expect.element(control).toHaveAttribute("data-visible", "true");
       await expect.element(control).toHaveStyle({ opacity: "1" });
     }
@@ -952,7 +996,7 @@ it("preserves writing and the editor across view changes, edits context/design, 
   await expect.element(screen.getByText("For curious readers")).toBeVisible();
   await expect.element(body).toBeVisible();
   expect(editor.element()).toBe(element);
-  await screen.getByRole("button", { name: "Close right pane" }).click();
+  await screen.getByRole("button", { name: "Close design tools" }).click();
   await screen.getByRole("button", { name: "Hide projects" }).click();
   await expect
     .element(screen.getByRole("complementary", { name: "Projects and files" }))
@@ -967,6 +1011,8 @@ it("preserves writing and the editor across view changes, edits context/design, 
     "I am trying to explain a new idea.",
   );
   expect(restored.getSnapshot().workspace.documents[0]!.design.layout).toBe("note");
+  expect(restored.getSnapshot().workspace.designedPanel).toBeNull();
+  expect(restored.getSnapshot().workspace.rightPanel).toBe("designer");
   expect(restored.getSnapshot().workspace.documents[0]!.title).toBe("A beginning");
   expect(restored.getSnapshot().workspace.documents[0]!.text).toBe(
     "The first sentence belongs to me.",

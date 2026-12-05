@@ -1,6 +1,11 @@
 import { expect, it } from "vite-plus/test";
 import { DEFAULT_LINKEDIN_POST, linkedInPostText } from "./writing.linkedin";
-import { decodeWritingDocument, newWritingDocument, type WritingBlock } from "./writing.logic";
+import {
+  decodeWritingDocument,
+  documentMarkdown,
+  newWritingDocument,
+  type WritingBlock,
+} from "./writing.logic";
 
 it("exports LinkedIn emphasis while keeping links, tags, accents, and emoji intact", () => {
   const text = "✨ Bold 1 Açaí e\u0301 https://example.com/Ab #Writing @Reader hi@example.com";
@@ -60,4 +65,29 @@ it("round-trips the post settings in document metadata and keeps art spacing", (
     "  /\\\n /__\\\nℂℍ 𝟛\n\nUpdate\n\n→ 𝙽𝚎𝚡𝚝",
   );
   expect(decodeWritingDocument(JSON.stringify(draft)).linkedInPost).toBeUndefined();
+});
+
+it("keeps destination styles in metadata and preserves ordinary Markdown formatting", () => {
+  const document = {
+    ...newWritingDocument("project"),
+    text: "A B C",
+    blocks: [
+      {
+        kind: "paragraph",
+        text: "A B C",
+        marks: [
+          { start: 0, end: 1, bold: true, italic: false, linkedInStyle: "doubleStruck" },
+          { start: 1, end: 3, bold: true, italic: false },
+          { start: 4, end: 5, bold: false, italic: false, linkedInStyle: "mono" },
+        ],
+      },
+    ],
+  } as const;
+  const restored = decodeWritingDocument(JSON.stringify(document));
+  expect(restored).toEqual(document);
+  expect(documentMarkdown(restored)).toBe("# Untitled\n\n**A B** C\n");
+  expect(linkedInPostText(restored, DEFAULT_LINKEDIN_POST)).toBe("𝔸 B 𝙲");
+  expect(linkedInPostText(restored, { ...DEFAULT_LINKEDIN_POST, unicodeEmphasis: true })).toBe(
+    "𝔸 𝗕 𝙲",
+  );
 });

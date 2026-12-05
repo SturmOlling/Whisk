@@ -8,6 +8,7 @@ import {
   hasWritingContent,
   newWritingDocument,
   writingHeadline,
+  markdownWritingBlocks,
   type WritingDocument,
   type WritingFolder,
   type WritingProject,
@@ -108,7 +109,7 @@ function shouldSave(project: WritingProject, document: WritingDocument) {
   return !project.standalone || hasWritingContent(document);
 }
 function bodyDigest(document: WritingDocument) {
-  return digest([document.title, document.text, document.blocks]);
+  return digest([document.title, document.text, markdownWritingBlocks(document.blocks)]);
 }
 function metadataPath(id: string) {
   return `.whisk/documents/${encodeURIComponent(id)}.json`;

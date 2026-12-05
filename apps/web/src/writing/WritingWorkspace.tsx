@@ -83,15 +83,28 @@ import {
 } from "./writing.conversation";
 import { clearWritingFind, collectWritingFindRanges, paintWritingFind } from "./writing.find";
 import {
-  LinkedInSymbolPicker,
-  WritingLinkedInPreview,
-  WritingLinkedInSettings,
+  WritingLinkedInCopy,
+  WritingLinkedInFeedFooter,
+  WritingLinkedInFeedHeader,
+  WritingLinkedInFieldPreview,
+  WritingLinkedInFields,
 } from "./WritingLinkedIn";
 import {
   DEFAULT_LINKEDIN_POST,
+  LINKEDIN_FIELD_LENGTH,
   linkedInPostText,
   type LinkedInPostSettings,
 } from "./writing.linkedin";
+import {
+  LinkedInStyleOptions,
+  WritingDesignPalette,
+  WritingPageEmphasis,
+} from "./WritingDesignPalette";
+import {
+  WritingDesignDestination,
+  WritingDesignDirections,
+  WritingPageAppearance,
+} from "./WritingDesignControls";
 
 const EMPTY_FILE_STATUS: Readonly<Record<string, WritingFileStatus>> = {};
 const noFileStatus = () => EMPTY_FILE_STATUS;
@@ -145,7 +158,8 @@ const fonts = {
 };
 
 // Review replaces the Designer tab with Notes. Both use the stored "designer" panel.
-const rightPaneName = (notes: boolean) => `context, todos, and ${notes ? "notes" : "designer"}`;
+const rightPaneName = (notes: boolean, design = false) =>
+  design ? "design tools" : `context, todos, and ${notes ? "notes" : "designer"}`;
 
 // The part of a scroll container that sticky headings leave uncovered.
 function visibleArea(container: Element) {
@@ -174,11 +188,13 @@ function WritingPane({
   side,
   visible,
   notes = false,
+  design = false,
   children,
 }: {
   side: "left" | "right";
   visible: boolean;
   notes?: boolean;
+  design?: boolean;
   children: ReactNode;
 }) {
   const overlay = useMediaQuery("(max-width: 850px)");
@@ -189,31 +205,34 @@ function WritingPane({
     ? compact && !overlay
       ? 205
       : 235
-    : overlay
-      ? 320
-      : compact
-        ? 280
-        : 310;
+    : design
+      ? 370
+      : overlay
+        ? 320
+        : compact
+          ? 280
+          : 310;
   const minWidth = left ? 180 : 240;
   const maxWidth = Math.max(
     minWidth,
     Math.min(560, Math.floor(overlay ? containerWidth - 35 : (containerWidth - 360) / 2)),
   );
   const { width, setWidth, handlers } = useResizableWidth({
-    storageKey: `whisk:writing:${side}-pane-width`,
+    storageKey: `whisk:writing:${design ? "design" : side}-pane-width`,
     defaultWidth,
     minWidth,
     maxWidth,
     edge: left ? "right" : "left",
   });
 
-  const tabs = rightPaneName(notes);
+  const tabs = rightPaneName(notes, design);
   return (
     <aside
       className={left ? "whisk-sidebar" : "whisk-inspector"}
-      aria-label={left ? "Projects and files" : `C${tabs.slice(1)}`}
+      aria-label={left ? "Projects and files" : design ? "Design tools" : `C${tabs.slice(1)}`}
       data-visible={visible}
       data-notes={notes || undefined}
+      data-design={design || undefined}
       data-whisk-feature
       style={{ [RESIZABLE_WIDTH_PROPERTY]: `${width}px` } as CSSProperties}
       ref={(host) => {
@@ -350,10 +369,13 @@ export function WritingWorkspace({
   const [importError, setImportError] = useState<string | null>(null);
   const [chromeVisible, setChromeVisible] = useState(true);
   const [selection, setSelection] = useState<WritingSelection | null>(null);
-  const [linkedInEditingId, setLinkedInEditingId] = useState<string | null>(null);
-  const linkedIn = document.linkedInPost?.active ? document.linkedInPost : null;
-  const previewingLinkedIn =
-    linkedIn !== null && workspace.view === "designed" && linkedInEditingId !== document.id;
+  const designed = workspace.view === "designed";
+  const narrow = useMediaQuery("(max-width: 850px)");
+  const designedPanel =
+    workspace.designedPanel === undefined ? (narrow ? null : "styles") : workspace.designedPanel;
+  const rightOpen = designed ? designedPanel !== null : workspace.rightPanel !== null;
+  const linkedIn = designed && document.linkedInPost?.active ? document.linkedInPost : undefined;
+  const postText = linkedIn ? linkedInPostText(document, linkedIn) : "";
   const [highlightDrafts, setHighlightDrafts] = useState<
     ReadonlyArray<{ documentId: string; annotation: WritingAnnotation }>
   >([]);
@@ -429,11 +451,13 @@ export function WritingWorkspace({
   }, [activeNote]);
   const patch = (values: Partial<WritingDocument>) =>
     store.updateDocument(document.id, (current) => ({ ...current, ...values }));
-  const setPanel = (panel: WritingWorkspaceState["rightPanel"]) =>
-    store.update((state) => ({ ...state, rightPanel: state.rightPanel === panel ? null : panel }));
+  const setDesignPanel = (panel: NonNullable<WritingWorkspaceState["designedPanel"]> | null) => {
+    if (panel !== designedPanel)
+      appRef.current?.querySelector("[data-design] > .whisk-pane-body")?.scrollTo(0, 0);
+    store.update((state) => ({ ...state, designedPanel: panel }));
+  };
   const setView = (view: WritingWorkspaceState["view"]) => {
     setSelection(null);
-    setLinkedInEditingId(null);
     if (view === "review" && workspace.view !== "review") {
       panelBeforeReview.current = workspace.rightPanel;
       const openNotes =
@@ -446,9 +470,9 @@ export function WritingWorkspace({
         rightPanel: openNotes ? "designer" : state.rightPanel,
       }));
     } else {
-      // Notes give way to Designer in Designed, and to whatever Letters had before.
+      // Remember what Letters showed before Review opened Notes.
       const closeNotes =
-        workspace.view === "review" && view === "sparse" && workspace.rightPanel === "designer";
+        workspace.view === "review" && view !== "review" && workspace.rightPanel === "designer";
       store.update((state) => ({
         ...state,
         view,
@@ -456,6 +480,18 @@ export function WritingWorkspace({
       }));
     }
     showChrome();
+  };
+  const setPanel = (panel: WritingWorkspaceState["rightPanel"]) => {
+    if (designed) setView("sparse");
+    store.update((state) => ({
+      ...state,
+      rightPanel: !designed && state.rightPanel === panel ? null : panel,
+    }));
+  };
+  const chooseDestination = (active: boolean) => {
+    if (active || document.linkedInPost)
+      patch({ linkedInPost: { ...(document.linkedInPost ?? DEFAULT_LINKEDIN_POST), active } });
+    if (narrow) store.update((state) => ({ ...state, designedPanel: null, leftOpen: false }));
   };
   const updateDesign = (values: Partial<WritingDocument["design"]>) =>
     store.updateDocument(document.id, (current) => ({
@@ -532,8 +568,12 @@ export function WritingWorkspace({
     const focused = window.document.activeElement;
     if (!find.open && focused instanceof HTMLElement) findReturnFocus.current = focused;
     // On narrow screens the panes cover the page, and with it every match.
-    if (window.matchMedia("(max-width: 850px)").matches)
-      store.update((state) => ({ ...state, rightPanel: null, leftOpen: false }));
+    if (narrow)
+      store.update((state) => ({
+        ...state,
+        ...(designed ? { designedPanel: null } : { rightPanel: null }),
+        leftOpen: false,
+      }));
     setFind((current) => ({
       ...current,
       open: true,
@@ -553,8 +593,7 @@ export function WritingWorkspace({
     const active = findRanges.current[findIndex];
     setFind((current) => ({ ...current, open: false }));
     // Like a browser's find, closing leaves the author on the match in the editable views.
-    if (active && workspace.view !== "review" && !previewingLinkedIn)
-      editorRef.current?.selectRange(active);
+    if (active && workspace.view !== "review") editorRef.current?.selectRange(active);
     else if (findReturnFocus.current?.isConnected) findReturnFocus.current.focus();
     else editorRef.current?.focus();
   };
@@ -805,7 +844,11 @@ export function WritingWorkspace({
             setSelection(null);
             return;
           }
-          store.update((state) => ({ ...state, rightPanel: null, leftOpen: false }));
+          store.update((state) => ({
+            ...state,
+            ...(designed ? { designedPanel: null } : { rightPanel: null }),
+            leftOpen: false,
+          }));
           editorRef.current?.focus();
         }
       }}
@@ -1012,13 +1055,12 @@ export function WritingWorkspace({
               <Settings2 size={17} />
             </Tool>
             <Tool
-              label={
-                workspace.rightPanel
-                  ? `Hide ${rightPaneName(workspace.view === "review")}`
-                  : `Show ${rightPaneName(workspace.view === "review")}`
-              }
-              active={workspace.rightPanel !== null}
-              onClick={() => setPanel(workspace.rightPanel ?? "context")}
+              label={`${rightOpen ? "Hide" : "Show"} ${rightPaneName(workspace.view === "review", designed)}`}
+              active={rightOpen}
+              onClick={() => {
+                if (designed) setDesignPanel(rightOpen ? null : "styles");
+                else setPanel(workspace.rightPanel ?? "context");
+              }}
             >
               <PanelRight size={17} />
             </Tool>
@@ -1085,31 +1127,13 @@ export function WritingWorkspace({
           </div>
         )}
         <div
-          className={`whisk-canvas ${workspace.view === "designed" ? (linkedIn ? "whisk-designed whisk-linkedin" : `whisk-designed whisk-layout-${document.design.layout}`) : ""}`}
+          className={`whisk-canvas ${designed ? (linkedIn ? "whisk-designed whisk-linkedin" : `whisk-designed whisk-layout-${document.design.layout}`) : ""}`}
           data-visible={controlsVisible}
         >
-          {workspace.view === "designed" && (
+          {designed && (
             <div className="whisk-preview-controls">
-              <span>{linkedIn ? "LINKEDIN POST" : "DESIGNED PREVIEW"}</span>
-              {linkedIn && (
-                <div className="whisk-linkedin-actions">
-                  {!previewingLinkedIn && (
-                    <LinkedInSymbolPicker
-                      onInsert={(symbol) => editorRef.current?.insertText(symbol)}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    className="whisk-primary"
-                    onClick={() => {
-                      setSelection(null);
-                      setLinkedInEditingId(previewingLinkedIn ? document.id : null);
-                    }}
-                  >
-                    {previewingLinkedIn ? "Edit draft" : "Preview post"}
-                  </button>
-                </div>
-              )}
+              <span>{linkedIn ? "LINKEDIN FEED" : "DESIGNED"}</span>
+              {linkedIn && <WritingLinkedInCopy key={document.id} text={postText} />}
             </div>
           )}
           {workspace.view === "review" && (
@@ -1118,8 +1142,15 @@ export function WritingWorkspace({
               <span>Select text to highlight, note, or act.</span>
             </div>
           )}
-          <article className="whisk-page" ref={pageRef}>
-            {workspace.view === "designed" && !linkedIn && (
+          <article
+            className="whisk-page"
+            aria-label={linkedIn ? "LinkedIn post preview" : undefined}
+            data-hide-title={linkedIn && !linkedIn.includeTitle ? true : undefined}
+            ref={pageRef}
+          >
+            {linkedIn && <WritingLinkedInFeedHeader />}
+            {linkedIn && <WritingLinkedInFieldPreview fields={linkedIn.fields} position="before" />}
+            {designed && !linkedIn && (
               <div className="whisk-design-kicker">
                 {document.design.destination || "A work in progress"}
               </div>
@@ -1138,8 +1169,9 @@ export function WritingWorkspace({
               key={document.id}
               ref={editorRef}
               document={document}
-              hidden={workspace.view === "review" || previewingLinkedIn}
-              audience={workspace.view === "designed" && !linkedIn ? document.design.audience : ""}
+              hidden={workspace.view === "review"}
+              hideTitle={Boolean(linkedIn && !linkedIn.includeTitle)}
+              audience={designed && !linkedIn ? document.design.audience : ""}
               autoFocus={workspace.view === "sparse" && !document.title && !document.text}
               readOnly={fileStatus?.phase === "loading"}
               onSelect={setSelection}
@@ -1148,12 +1180,8 @@ export function WritingWorkspace({
                 if (!featureHovered.current) setChromeVisible(false);
               }}
             />
-            {previewingLinkedIn && (
-              <WritingLinkedInPreview
-                key={`linkedin-${document.id}`}
-                text={linkedInPostText(document, linkedIn)}
-              />
-            )}
+            {linkedIn && <WritingLinkedInFieldPreview fields={linkedIn.fields} position="after" />}
+            {linkedIn && <WritingLinkedInFeedFooter />}
             {workspace.view === "review" && (
               <ReviewText
                 document={reviewDocument}
@@ -1162,14 +1190,11 @@ export function WritingWorkspace({
                 onInspect={(annotation) => openNote(annotation.id)}
               />
             )}
-            {outline}
+            {!linkedIn && outline}
           </article>
-          {workspace.view === "designed" && !linkedIn && (
-            <div className="whisk-preview-footnote">
-              {document.design.instructions
-                ? `Design direction: ${document.design.instructions}`
-                : "Shape the page in Designer."}
-            </div>
+          {linkedIn && outline && <div className="whisk-linkedin-outline">{outline}</div>}
+          {designed && !linkedIn && document.design.instructions && (
+            <div className="whisk-preview-footnote">{document.design.instructions}</div>
           )}
         </div>
 
@@ -1190,7 +1215,10 @@ export function WritingWorkspace({
           </span>
           <button
             type="button"
-            onClick={() => store.update((state) => ({ ...state, rightPanel: "todos" }))}
+            onClick={() => {
+              if (designed) setView("sparse");
+              store.update((state) => ({ ...state, rightPanel: "todos" }));
+            }}
           >
             <ListTodo size={14} /> Todos · {document.todos.filter((todo) => !todo.done).length}
           </button>
@@ -1213,7 +1241,7 @@ export function WritingWorkspace({
             Context <ArrowUpRight size={12} />
           </button>
         </footer>
-        {pendingSelection && !previewingLinkedIn && (
+        {pendingSelection && (
           <WritingSelectionToolbar
             selection={pendingSelection}
             review={workspace.view === "review"}
@@ -1234,7 +1262,125 @@ export function WritingWorkspace({
         )}
       </main>
 
-      {workspace.rightPanel && (
+      {designed && designedPanel && (
+        <WritingPane side="right" visible design>
+          <div className="whisk-inspector-heading">
+            <div role="group" aria-label="Design tabs">
+              <button
+                type="button"
+                aria-pressed={designedPanel === "styles"}
+                onClick={() => setDesignPanel("styles")}
+              >
+                Icons &amp; styles
+              </button>
+              <button
+                type="button"
+                aria-pressed={designedPanel === "destination"}
+                onClick={() => setDesignPanel("destination")}
+              >
+                Destination
+              </button>
+            </div>
+            <Tool label="Close design tools" onClick={() => setDesignPanel(null)}>
+              <X size={16} />
+            </Tool>
+          </div>
+          {designedPanel === "destination" ? (
+            <>
+              <WritingDesignDestination
+                linkedIn={linkedIn}
+                text={postText}
+                onChoose={chooseDestination}
+                onIncludeTitle={(includeTitle) =>
+                  linkedIn && patch({ linkedInPost: { ...linkedIn, includeTitle } })
+                }
+              />
+              <WritingDesignDirections
+                design={document.design}
+                onChange={updateDesign}
+                onAgent={!linkedIn ? () => setAgentSettingsOpen(true) : undefined}
+              />
+            </>
+          ) : (
+            <div className="whisk-design-style-panel" key={document.id}>
+              <section aria-label="Text styles">
+                <h3>Text styles</h3>
+                <p className="whisk-panel-hint">
+                  Select text to style it, or choose a style before typing.
+                </p>
+                {linkedIn ? (
+                  <>
+                    <LinkedInStyleOptions
+                      label="Draft styles"
+                      onChange={(style) => editorRef.current?.setLinkedInStyle(style)}
+                    />
+                    <label className="whisk-design-check">
+                      <input
+                        type="checkbox"
+                        checked={linkedIn.unicodeEmphasis}
+                        onChange={(event) =>
+                          patch({
+                            linkedInPost: { ...linkedIn, unicodeEmphasis: event.target.checked },
+                          })
+                        }
+                      />
+                      Convert existing bold and italic on copy
+                    </label>
+                    <p className="whisk-panel-hint">
+                      LinkedIn styles use Unicode letters. Screen readers and search may handle
+                      those letters differently.
+                    </p>
+                  </>
+                ) : (
+                  <WritingPageEmphasis onFormat={(kind) => editorRef.current?.format(kind)} />
+                )}
+              </section>
+              {linkedIn && (
+                <details className="whisk-design-details">
+                  <summary>Post fields</summary>
+                  <WritingLinkedInFields
+                    settings={linkedIn}
+                    onChange={(linkedInPost) => patch({ linkedInPost })}
+                    onNewPost={() =>
+                      addDocument(contextProject?.id ?? null, {
+                        ...linkedIn,
+                        fields: linkedIn.fields.map((field) => ({ ...field, text: "" })),
+                      })
+                    }
+                  />
+                </details>
+              )}
+              {!linkedIn && (
+                <details className="whisk-design-details">
+                  <summary>Page appearance</summary>
+                  <WritingPageAppearance design={document.design} onChange={updateDesign} />
+                </details>
+              )}
+              <WritingDesignPalette
+                fields={linkedIn?.fields}
+                onInsert={(symbol, field) => {
+                  if (!field || !linkedIn) {
+                    editorRef.current?.insertText(symbol);
+                    return;
+                  }
+                  const decoration = `${field.decoration}${symbol}${symbol.includes("\n") ? "\n" : " "}`;
+                  if (decoration.length <= LINKEDIN_FIELD_LENGTH)
+                    patch({
+                      linkedInPost: {
+                        ...linkedIn,
+                        fields: linkedIn.fields.map((item) =>
+                          item.id === field.id ? { ...item, decoration } : item,
+                        ),
+                      },
+                    });
+                }}
+              />
+            </div>
+          )}
+        </WritingPane>
+      )}
+
+      {!designed && workspace.rightPanel && (
         <WritingPane
           side="right"
           visible={controlsVisible}
@@ -1398,127 +1544,15 @@ export function WritingWorkspace({
                 <h2>Make it feel right.</h2>
                 <p>Think about the person on the other side of the page.</p>
               </div>
-              <label className="whisk-field">
-                <span>Target</span>
-                <select
-                  value={linkedIn ? "linkedin" : "page"}
-                  onChange={(event) => {
-                    setSelection(null);
-                    setLinkedInEditingId(null);
-                    patch({
-                      linkedInPost: {
-                        ...(document.linkedInPost ?? DEFAULT_LINKEDIN_POST),
-                        active: event.target.value === "linkedin",
-                      },
-                    });
-                  }}
-                >
-                  <option value="page">Page</option>
-                  <option value="linkedin">LinkedIn post</option>
-                </select>
-              </label>
-              {linkedIn && (
-                <>
-                  <button
-                    type="button"
-                    className="whisk-primary whisk-linkedin-open"
-                    onClick={() => {
-                      setView("designed");
-                      if (window.matchMedia("(max-width: 850px)").matches)
-                        store.update((state) => ({ ...state, rightPanel: null, leftOpen: false }));
-                    }}
-                  >
-                    Preview LinkedIn post <ArrowUpRight size={14} />
-                  </button>
-                  <WritingLinkedInSettings
-                    settings={linkedIn}
-                    onChange={(linkedInPost) => patch({ linkedInPost })}
-                    onNewPost={() =>
-                      addDocument(contextProject?.id ?? null, {
-                        ...linkedIn,
-                        fields: linkedIn.fields.map((field) => ({ ...field, text: "" })),
-                      })
-                    }
-                  />
-                </>
-              )}
-              <label className="whisk-field">
-                <span>Who is this for?</span>
-                <input
-                  placeholder="A person, a community, yourself…"
-                  value={document.design.audience}
-                  maxLength={2_000}
-                  onChange={(event) => updateDesign({ audience: event.target.value })}
-                />
-              </label>
-              <label className="whisk-field">
-                <span>Where is this for?</span>
-                <input
-                  placeholder="A journal, a letter, the web…"
-                  value={document.design.destination}
-                  maxLength={2_000}
-                  onChange={(event) => updateDesign({ destination: event.target.value })}
-                />
-              </label>
-              <label className="whisk-field">
-                <span>Design directions</span>
-                <textarea
-                  placeholder="Quiet and editorial. Plenty of space…"
-                  value={document.design.instructions}
-                  maxLength={2_000}
-                  onChange={(event) => updateDesign({ instructions: event.target.value })}
-                />
-              </label>
-              <div hidden={linkedIn !== null}>
-                <button
-                  type="button"
-                  className="whisk-text-action"
-                  onClick={() => setAgentSettingsOpen(true)}
-                >
-                  <Bot size={14} /> Apply directions with an agent
-                </button>
-                <label className="whisk-field">
-                  <span>Page layout</span>
-                  <select
-                    value={document.design.layout}
-                    onChange={(event) =>
-                      updateDesign({
-                        layout: event.target.value as WritingDocument["design"]["layout"],
-                      })
-                    }
-                  >
-                    <option value="editorial">Editorial</option>
-                    <option value="letter">Letter</option>
-                    <option value="note">Note</option>
-                  </select>
-                </label>
-                <label className="whisk-field">
-                  <span>Typography</span>
-                  <select
-                    value={document.design.font}
-                    onChange={(event) =>
-                      updateDesign({
-                        font: event.target.value as WritingDocument["design"]["font"],
-                      })
-                    }
-                  >
-                    <option value="serif">Serif</option>
-                    <option value="sans">Sans serif</option>
-                    <option value="mono">Monospace</option>
-                  </select>
-                </label>
-                <label className="whisk-field whisk-color">
-                  <span>Accent color</span>
-                  <input
-                    type="color"
-                    value={document.design.accent}
-                    onChange={(event) => updateDesign({ accent: event.target.value })}
-                  />
-                </label>
-                <button type="button" className="whisk-primary" onClick={() => setView("designed")}>
-                  See designed view <ArrowUpRight size={14} />
-                </button>
-              </div>
+              <WritingDesignDirections
+                design={document.design}
+                onChange={updateDesign}
+                onAgent={() => setAgentSettingsOpen(true)}
+              />
+              <WritingPageAppearance design={document.design} onChange={updateDesign} />
+              <button type="button" className="whisk-primary" onClick={() => setView("designed")}>
+                See designed view <ArrowUpRight size={14} />
+              </button>
             </>
           )}
         </WritingPane>

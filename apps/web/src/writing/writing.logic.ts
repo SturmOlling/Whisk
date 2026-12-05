@@ -2,7 +2,7 @@ import { randomUUID } from "../lib/utils";
 import * as Schema from "effect/Schema";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import { EnvironmentId, MessageId, ModelSelection, ProjectId, ThreadId } from "@t3tools/contracts";
-import { LinkedInPost } from "./writing.linkedin";
+import { LinkedInLetterStyle, LinkedInPost } from "./writing.linkedin";
 
 const Text = Schema.String.check(Schema.isMaxLength(200_000));
 const ShortText = Schema.String.check(Schema.isMaxLength(2_000));
@@ -97,6 +97,7 @@ const Block = Schema.Struct({
         end: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
         bold: Schema.Boolean,
         italic: Schema.Boolean,
+        linkedInStyle: Schema.optional(LinkedInLetterStyle),
       }),
     ),
   ),
@@ -154,6 +155,7 @@ const Workspace = Schema.Struct({
   includeOutline: Schema.Boolean,
   leftOpen: Schema.Boolean,
   rightPanel: Schema.NullOr(Schema.Literals(["context", "todos", "designer", "conversation"])),
+  designedPanel: Schema.optional(Schema.NullOr(Schema.Literals(["styles", "destination"]))),
   preferences: Schema.Struct({
     font: Font,
     fontSize: Schema.Number.check(Schema.isBetween({ minimum: 16, maximum: 32 })),
@@ -353,7 +355,7 @@ function invalidWritingBlocks(blocks: readonly WritingBlock[]): boolean {
         mark.end > block.text.length ||
         mark.start >= mark.end ||
         mark.start < (marks[index - 1]?.end ?? 0) ||
-        (!mark.bold && !mark.italic),
+        (!mark.bold && !mark.italic && !mark.linkedInStyle),
     ),
   );
 }
@@ -657,9 +659,25 @@ export function isHighlightReplyStale(
   );
 }
 
+export function markdownWritingBlocks(blocks: readonly WritingBlock[]): readonly WritingBlock[] {
+  return blocks.map((block) => {
+    if (!block.marks?.some((mark) => mark.linkedInStyle)) return block;
+    const { marks: styled, ...plain } = block;
+    const marks: { start: number; end: number; bold: boolean; italic: boolean }[] = [];
+    for (const { start, end, bold, italic } of styled) {
+      if (!bold && !italic) continue;
+      const previous = marks.at(-1);
+      if (previous?.end === start && previous.bold === bold && previous.italic === italic)
+        previous.end = end;
+      else marks.push({ start, end, bold, italic });
+    }
+    return marks.length ? { ...plain, marks } : plain;
+  });
+}
+
 export function documentMarkdown(document: Pick<WritingDocument, "title" | "blocks">): string {
   let number = 0;
-  const body = document.blocks
+  const body = markdownWritingBlocks(document.blocks)
     .map((block) => {
       number = block.kind === "number" ? (block.numberStart ?? number + 1) : 0;
       let offset = 0;

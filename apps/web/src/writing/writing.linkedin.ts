@@ -1,8 +1,7 @@
 import * as Schema from "effect/Schema";
 import type { WritingBlock, WritingDocument } from "./writing.logic";
 
-const TextStyle = Schema.Literals([
-  "plain",
+export const LinkedInLetterStyle = Schema.Literals([
   "bold",
   "italic",
   "boldItalic",
@@ -10,6 +9,8 @@ const TextStyle = Schema.Literals([
   "mono",
   "doubleStruck",
 ]);
+const TextStyle = Schema.Union([Schema.Literal("plain"), LinkedInLetterStyle]);
+export type LinkedInLetterStyle = typeof LinkedInLetterStyle.Type;
 
 export const LINKEDIN_POST_LIMIT = 3_000;
 export const LINKEDIN_FIELD_LIMIT = 20;
@@ -96,17 +97,26 @@ function styleText(text: string, styleAt: (offset: number) => typeof TextStyle.T
   );
 }
 
-function styledBlock(block: WritingBlock) {
+function styledBlock(block: WritingBlock, unicodeEmphasis: boolean) {
   const marks = block.marks;
-  if (!marks?.length) return block.text;
+  if (!marks?.some((mark) => unicodeEmphasis || mark.linkedInStyle)) return block.text;
   let markIndex = 0;
   return styleText(block.text, (offset) => {
     while (markIndex < marks.length && marks[markIndex]!.end <= offset) markIndex++;
     const mark = marks[markIndex];
     if (!mark || mark.start > offset) return "plain";
+    if (mark.linkedInStyle) return mark.linkedInStyle;
+    if (!unicodeEmphasis) return "plain";
     if (mark.bold && mark.italic) return "boldItalic";
     return mark.bold ? "bold" : "italic";
   });
+}
+
+export function linkedInFieldText(field: LinkedInPostField): string {
+  return (
+    field.decoration +
+    (field.style === "plain" ? field.text : styleText(field.text, () => field.style))
+  );
 }
 
 export function linkedInPostText(
@@ -117,7 +127,7 @@ export function linkedInPostText(
   let number = 0;
   for (const [index, block] of document.blocks.entries()) {
     const list = block.kind === "bullet" || block.kind === "number";
-    const text = settings.unicodeEmphasis ? styledBlock(block) : block.text;
+    const text = styledBlock(block, settings.unicodeEmphasis);
     if (index && !(list && document.blocks[index - 1]?.kind === block.kind)) body.push("");
     if (block.kind === "number") {
       number =
@@ -130,9 +140,7 @@ export function linkedInPostText(
   const before: string[] = [];
   const after: string[] = [];
   for (const field of settings.fields) {
-    const content =
-      field.decoration +
-      (field.style === "plain" ? field.text : styleText(field.text, () => field.style));
+    const content = linkedInFieldText(field);
     if (content.trim()) (field.position === "before" ? before : after).push(content);
   }
   return [...before, settings.includeTitle ? document.title : "", body.join("\n"), ...after]

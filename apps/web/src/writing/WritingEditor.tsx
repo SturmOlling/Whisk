@@ -1,14 +1,16 @@
 /* oxlint-disable shadcn/no-unknown-classes -- Writing controls use the feature stylesheet. */
 import { useImperativeHandle, useLayoutEffect, type Ref } from "react";
-import { Extension, Node, type Editor } from "@tiptap/core";
+import { Extension, Mark, Node, type Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { Plugin, Selection, TextSelection } from "@tiptap/pm/state";
+import { Plugin, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { is } from "effect/Schema";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { WritingBlock, WritingDocument } from "./writing.logic";
 import type { WritingSelection } from "./WritingReview";
 import { WRITING_FIND_IGNORE, WRITING_FIND_SCOPE } from "./writing.find";
 import { writingEditorBlocks, writingEditorContent, writingOffsetAt } from "./writing.format";
+import { LinkedInLetterStyle } from "./writing.linkedin";
 
 const WritingDocumentNode = Node.create({
   name: "doc",
@@ -63,6 +65,22 @@ const WritingStyles = Extension.create({
     },
   ],
 });
+const isLinkedInLetterStyle = is(LinkedInLetterStyle);
+const LinkedInStyle = Mark.create({
+  name: "linkedInStyle",
+  addAttributes: () => ({ style: { default: null, rendered: false } }),
+  parseHTML: () => [
+    {
+      tag: "span[data-whisk-linkedin-style]",
+      getAttrs: (element) => {
+        const style = element.getAttribute("data-whisk-linkedin-style");
+        return isLinkedInLetterStyle(style) ? { style } : false;
+      },
+    },
+  ],
+  renderHTML: ({ mark }) => ["span", { "data-whisk-linkedin-style": mark.attrs.style }, 0],
+});
+
 const extensions = [
   StarterKit.configure({
     document: false,
@@ -78,6 +96,7 @@ const extensions = [
   WritingDocumentNode,
   WritingTitle,
   WritingStyles,
+  LinkedInStyle,
 ];
 
 export interface WritingEditorHandle {
@@ -86,6 +105,18 @@ export interface WritingEditorHandle {
   selectRange: (range: Range) => void;
   format: (kind: WritingBlock["kind"] | "bold" | "italic") => void;
   insertText: (text: string) => void;
+  setLinkedInStyle: (style: LinkedInLetterStyle | "plain") => void;
+}
+
+function selectBody({ tr }: { tr: Transaction }): boolean {
+  const titleEnd = tr.doc.firstChild!.nodeSize;
+  if (tr.selection.from < titleEnd) {
+    const start = Selection.near(tr.doc.resolve(titleEnd)).from;
+    const end = TextSelection.atEnd(tr.doc).to;
+    const to = Math.max(start, Math.min(end, tr.selection.to));
+    tr.setSelection(TextSelection.create(tr.doc, start, to));
+  }
+  return true;
 }
 
 function selectionFor(editor: Editor, documentId: string): WritingSelection | null {
@@ -134,6 +165,7 @@ function selectionFor(editor: Editor, documentId: string): WritingSelection | nu
 export function WritingEditor({
   document,
   hidden,
+  hideTitle = false,
   audience,
   readOnly = false,
   autoFocus = false,
@@ -143,6 +175,7 @@ export function WritingEditor({
 }: {
   document: WritingDocument;
   hidden: boolean;
+  hideTitle?: boolean;
   audience: string;
   readOnly?: boolean;
   autoFocus?: boolean;
@@ -191,7 +224,15 @@ export function WritingEditor({
       });
       onSelect(selectionFor(active, document.id));
     },
-    onSelectionUpdate: ({ editor: active }) => onSelect(selectionFor(active, document.id)),
+    onFocus: ({ editor: active }) => {
+      if (hideTitle && active.state.selection.from < active.state.doc.firstChild!.nodeSize)
+        active.commands.command(selectBody);
+    },
+    onSelectionUpdate: ({ editor: active }) => {
+      if (hideTitle && active.state.selection.from < active.state.doc.firstChild!.nodeSize)
+        active.commands.command(selectBody);
+      else onSelect(selectionFor(active, document.id));
+    },
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes externally loaded drafts and accepted outline passages into the controlled editor, without replacing its view on mode changes
   useLayoutEffect(() => {
@@ -219,22 +260,23 @@ export function WritingEditor({
       },
       insertText: (text) => {
         if (!editor?.isEditable) return;
-        editor.chain().focus().insertContent({ type: "text", text }).run();
+        const content = text
+          .split("\n")
+          .flatMap((line, index) => [
+            ...(index ? [{ type: "hardBreak" }] : []),
+            ...(line ? [{ type: "text", text: line }] : []),
+          ]);
+        editor.chain().focus().command(selectBody).insertContent(content).run();
+      },
+      setLinkedInStyle: (style) => {
+        if (!editor?.isEditable) return;
+        const chain = editor.chain().focus().command(selectBody);
+        if (style === "plain") chain.unsetMark("linkedInStyle").run();
+        else chain.setMark("linkedInStyle", { style }).run();
       },
       format: (kind) => {
         if (!editor) return;
-        const chain = editor
-          .chain()
-          .focus()
-          .command(({ tr }) => {
-            const titleEnd = tr.doc.firstChild!.nodeSize;
-            if (tr.selection.from < titleEnd) {
-              const start = Selection.near(tr.doc.resolve(titleEnd)).from;
-              const end = TextSelection.atEnd(tr.doc).to;
-              tr.setSelection(TextSelection.create(tr.doc, start, Math.min(tr.selection.to, end)));
-            }
-            return true;
-          });
+        const chain = editor.chain().focus().command(selectBody);
         if (kind === "bold") chain.toggleBold().run();
         else if (kind === "italic") chain.toggleItalic().run();
         else if (kind === "bullet") {

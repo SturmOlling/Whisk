@@ -2,6 +2,7 @@ import type { JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { WritingBlock, WritingDocument } from "./writing.logic";
+import type { LinkedInLetterStyle } from "./writing.linkedin";
 
 export const writingFormats = [
   ["paragraph", "Body"],
@@ -18,7 +19,7 @@ export const writingFormats = [
 function textContent(block: WritingBlock): JSONContent[] {
   let offset = 0;
   const content: JSONContent[] = [];
-  const append = (text: string, marks: { type: string }[] = []) => {
+  const append = (text: string, marks: NonNullable<JSONContent["marks"]> = []) => {
     text.split("\n").forEach((line, index) => {
       if (index) content.push({ type: "hardBreak" });
       if (line) content.push({ type: "text", text: line, marks });
@@ -29,6 +30,9 @@ function textContent(block: WritingBlock): JSONContent[] {
     append(block.text.slice(mark.start, mark.end), [
       ...(mark.bold ? [{ type: "bold" }] : []),
       ...(mark.italic ? [{ type: "italic" }] : []),
+      ...(mark.linkedInStyle
+        ? [{ type: "linkedInStyle", attrs: { style: mark.linkedInStyle } }]
+        : []),
     ]);
     offset = mark.end;
   }
@@ -103,7 +107,16 @@ export function writingEditorBlocks(doc: ProseMirrorNode): WritingBlock[] {
         if (!child.isText) return;
         const bold = child.marks.some((mark) => mark.type.name === "bold");
         const italic = child.marks.some((mark) => mark.type.name === "italic");
-        if (bold || italic) marks.push({ start, end: start + child.nodeSize, bold, italic });
+        const linkedInStyle = child.marks.find((mark) => mark.type.name === "linkedInStyle")?.attrs
+          .style as LinkedInLetterStyle | undefined;
+        if (bold || italic || linkedInStyle)
+          marks.push({
+            start,
+            end: start + child.nodeSize,
+            bold,
+            italic,
+            ...(linkedInStyle ? { linkedInStyle } : {}),
+          });
       });
       blocks.push({
         kind,
