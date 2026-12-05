@@ -171,6 +171,10 @@ available through the inherited app.
 - Never commit credentials, pairing links, generated build output, or scratch notes.
 - Use conventional commit titles and focused, reviewable changes.
 - Commit and push completed changes to the current branch unless the user asks otherwise.
+- After pushing changes the author will see in the desktop app, run
+  `vp run app:local`. It builds the commit if needed, asks the open Whisk to quit,
+  installs it to `~/Applications/Whisk.app`, and opens it. If Whisk will not quit,
+  tell the author; never force it.
 - Create a pull request only when asked. Do not send unsolicited messages to others.
 
 ## Local image generation
