@@ -476,6 +476,70 @@ it("restores a quiet Letters page after reading notes in Review", async () => {
   expect(store.getSnapshot().workspace.rightPanel).toBe(null);
 });
 
+it("previews, copies, and reuses a LinkedIn post format without replacing the draft", async () => {
+  await page.viewport(1440, 900);
+  const { store, storage, assistant } = setup();
+  const originalId = store.getSnapshot().workspace.activeDocumentId;
+  await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
+  const editor = screen.getByRole("textbox", { name: "Your writing" });
+  await typeBody(editor, "A short post");
+  const editorElement = editor.element();
+  await screen.getByRole("button", { name: "Context", exact: true }).click();
+  await screen.getByRole("button", { name: "Designer", exact: true }).click();
+  const target = screen.getByRole("combobox", { name: "Target" });
+  await target.selectOptions("linkedin");
+  await screen.getByRole("checkbox", { name: "Convert bold and italic in the draft" }).click();
+  await screen.getByRole("button", { name: "Add field" }).click();
+  await screen.getByRole("textbox", { name: "Field name" }).fill("Series heading");
+  const field = screen.getByRole("group", { name: "Series heading" });
+  await field.getByRole("combobox", { name: "Insert symbol" }).selectOptions("📌");
+  await field.getByRole("textbox", { name: "Field text" }).fill("Notes 1");
+  await field.getByRole("combobox", { name: "Field style" }).selectOptions("bold");
+
+  await target.selectOptions("page");
+  await expect.element(field).not.toBeInTheDocument();
+  await target.selectOptions("linkedin");
+  await expect.element(field.getByRole("textbox", { name: "Field text" })).toHaveValue("Notes 1");
+  await screen.getByRole("button", { name: "Preview LinkedIn post" }).click();
+  const preview = screen.getByRole("region", { name: "LinkedIn post preview" });
+  const text = "📌 𝗡𝗼𝘁𝗲𝘀 𝟭\n\nA short post";
+  expect(preview.element().querySelector("p")?.textContent).toBe(text);
+  await expect.element(preview.getByText(`${text.length} / 3,000 characters`)).toBeVisible();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  try {
+    await preview.getByRole("button", { name: "Copy post" }).click();
+    await expect.element(preview.getByRole("status")).toHaveTextContent("Post copied");
+    expect(writeText).toHaveBeenCalledWith(text);
+  } finally {
+    writeText.mockRestore();
+  }
+
+  await screen.getByRole("button", { name: "Edit draft" }).click();
+  expect(editor.element()).toBe(editorElement);
+  await editor.click();
+  await userEvent.keyboard(
+    navigator.platform.toLowerCase().includes("mac") ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+  );
+  await page
+    .getByRole("toolbar", { name: "Format selection" })
+    .getByRole("button", { name: "Italic" })
+    .click();
+  await screen.getByRole("button", { name: "Preview post", exact: true }).click();
+  expect(preview.element().querySelector("p")?.textContent).toContain("𝘈 𝘴𝘩𝘰𝘳𝘵 𝘱𝘰𝘴𝘵");
+  await screen.getByRole("button", { name: "New post from this format" }).click();
+  await expect
+    .element(field.getByRole("textbox", { name: "Prefix or text art" }))
+    .toHaveValue("📌 ");
+  await expect.element(field.getByRole("textbox", { name: "Field text" })).toHaveValue("");
+  const reloaded = createWritingStore(storage).getSnapshot().workspace;
+  const original = reloaded.documents.find((document) => document.id === originalId);
+  expect(original?.text).toBe("A short post");
+  expect(original?.linkedInPost?.fields[0]?.text).toBe("Notes 1");
+  expect(
+    reloaded.documents.find((document) => document.id === reloaded.activeDocumentId)?.text,
+  ).toBe("");
+});
+
 it("formats selected text beside the selection and preserves headings and lists across views and reload", async () => {
   await page.viewport(1440, 900);
   const { store, storage, assistant } = setup();

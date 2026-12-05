@@ -2,6 +2,7 @@ import { randomUUID } from "../lib/utils";
 import * as Schema from "effect/Schema";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import { EnvironmentId, MessageId, ModelSelection, ProjectId, ThreadId } from "@t3tools/contracts";
+import { LinkedInPost } from "./writing.linkedin";
 
 const Text = Schema.String.check(Schema.isMaxLength(200_000));
 const ShortText = Schema.String.check(Schema.isMaxLength(2_000));
@@ -128,6 +129,7 @@ const Document = Schema.Struct({
   context: Text,
   answers: Schema.Record(Schema.String, ShortText),
   design: Design,
+  linkedInPost: Schema.optional(LinkedInPost),
   assistance: Schema.NullOr(
     Schema.Struct({
       ...AssistantOutput.fields,
@@ -211,6 +213,7 @@ export function hasWritingContent(document: WritingDocument): boolean {
     document.revisions?.length ||
     document.conversation ||
     document.assistance ||
+    document.linkedInPost ||
     Object.keys(document.answers).length ||
     document.blocks.some((block) => block.kind !== "paragraph") ||
     Object.entries(DEFAULT_DESIGN).some(
@@ -316,6 +319,9 @@ function invalidWritingDocument(document: WritingDocument): boolean {
   return (
     document.blocks.map((block) => block.text).join("\n") !== document.text ||
     invalidWritingBlocks(document.blocks) ||
+    (document.linkedInPost !== undefined &&
+      new Set(document.linkedInPost.fields.map((field) => field.id)).size !==
+        document.linkedInPost.fields.length) ||
     (document.revisions !== undefined &&
       (new Set(document.revisions.map((revision) => revision.id)).size !==
         document.revisions.length ||

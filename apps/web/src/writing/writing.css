@@ -1347,6 +1347,115 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.whisk-linkedin .whisk-page {
+  max-width: 640px;
+  min-height: 0;
+  padding: clamp(20px, 5vw, 44px);
+}
+.whisk-linkedin .whisk-preview-controls {
+  max-width: 640px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.whisk-linkedin-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    400 15px/1.55 system-ui,
+    sans-serif;
+}
+.whisk-linkedin-copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+  color: #59664f;
+  font-size: 11px;
+}
+.whisk-linkedin-copy [data-over="true"] {
+  color: #9c3d27;
+}
+.whisk-linkedin-copy-status {
+  display: block;
+  color: #59664f;
+  font-size: 11px;
+}
+.whisk-linkedin-copy-status:not(:empty) {
+  margin-top: 8px;
+}
+.whisk-linkedin-settings {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 24px;
+  font-size: 12px;
+  color: #35422f;
+}
+.whisk-linkedin-open {
+  margin-bottom: 16px;
+}
+.whisk-linkedin-settings > label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.whisk-linkedin-settings input[type="checkbox"] {
+  accent-color: var(--whisk-accent);
+}
+.whisk-linkedin-settings h3,
+.whisk-linkedin-settings p {
+  margin: 0;
+}
+.whisk-linkedin-field {
+  min-width: 0;
+  border: 1px solid #e1e6db;
+  border-radius: 6px;
+  padding: 10px;
+}
+.whisk-linkedin-field legend {
+  max-width: 100%;
+  padding: 0 4px;
+  overflow-wrap: anywhere;
+}
+.whisk-linkedin-field .whisk-field {
+  margin-bottom: 10px;
+}
+.whisk-linkedin-field textarea {
+  min-height: 56px;
+}
+.whisk-linkedin-field .whisk-linkedin-art {
+  font-family: monospace;
+}
+.whisk-linkedin-field select[aria-label="Insert symbol"],
+.whisk-linkedin-actions select {
+  max-width: 100%;
+  background: white;
+  color: #35422f;
+  border: 1px solid #d8e0d2;
+  border-radius: 6px;
+  padding: 6px;
+  font-size: 11px;
+  letter-spacing: normal;
+}
+.whisk-linkedin-field select[aria-label="Insert symbol"] {
+  margin-bottom: 10px;
+}
+.whisk-linkedin-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.whisk-linkedin-actions .whisk-text-action {
+  margin: 0;
+}
+.whisk-linkedin-actions button:disabled,
+.whisk-linkedin-copy button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .whisk-dialog-backdrop {
   position: fixed;
   inset: 0;

@@ -85,6 +85,7 @@ export interface WritingEditorHandle {
   /** Selects a found passage, so closing find leaves the author on it. */
   selectRange: (range: Range) => void;
   format: (kind: WritingBlock["kind"] | "bold" | "italic") => void;
+  insertText: (text: string) => void;
 }
 
 function selectionFor(editor: Editor, documentId: string): WritingSelection | null {
@@ -215,6 +216,10 @@ export function WritingEditor({
         const from = editor.view.posAtDOM(range.startContainer, range.startOffset);
         const to = editor.view.posAtDOM(range.endContainer, range.endOffset);
         editor.chain().focus(null, { scrollIntoView: false }).setTextSelection({ from, to }).run();
+      },
+      insertText: (text) => {
+        if (!editor?.isEditable) return;
+        editor.chain().focus().insertContent({ type: "text", text }).run();
       },
       format: (kind) => {
         if (!editor) return;
