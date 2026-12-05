@@ -198,6 +198,46 @@
 .whisk-new-file:hover {
   background: #edf0e9;
 }
+.whisk-new-document {
+  width: 100%;
+  margin: 0 0 10px;
+  background: #e6ece3;
+}
+.whisk-document-project {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  font-size: 11px;
+}
+.whisk-document-project select {
+  min-width: 0;
+  width: 100%;
+  padding: 3px;
+  border: 1px solid var(--whisk-border);
+  border-radius: 4px;
+  background: transparent;
+}
+.whisk-dialog.whisk-revisions {
+  width: min(760px, calc(100vw - 24px));
+}
+.whisk-revision-controls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.whisk-revision-controls .whisk-field {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.whisk-revision-diff {
+  max-height: 45vh;
+  overflow: auto;
+  border: 1px solid #dfe4dc;
+  border-radius: 6px;
+}
 .whisk-new-file {
   color: var(--whisk-muted) !important;
   font-size: 11px !important;
@@ -1015,7 +1055,8 @@
 }
 .whisk-inspector-heading > div {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 2px 12px;
 }
 .whisk-inspector-heading > div button {
   padding: 6px 0;
@@ -1028,6 +1069,50 @@
 .whisk-inspector-heading > div button[aria-pressed="true"] {
   color: #31492f;
   border-bottom-color: #879d78;
+}
+.whisk-conversation,
+.whisk-conversation-turn,
+.whisk-conversation-compose,
+.whisk-proposed-actions {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.whisk-conversation-message,
+.whisk-conversation-action {
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: #edf0e9;
+}
+.whisk-conversation-message p,
+.whisk-conversation-action p,
+.whisk-conversation-reply p {
+  margin: 4px 0;
+}
+.whisk-conversation-reply {
+  overflow-wrap: anywhere;
+}
+.whisk-conversation-reply pre {
+  white-space: pre-wrap;
+}
+.whisk-conversation small {
+  display: block;
+  color: var(--whisk-muted);
+}
+.whisk-conversation blockquote {
+  border-left: 2px solid #aeb9a8;
+  margin: 6px 0;
+  padding: 0 0 0 8px;
+  max-height: 7em;
+  overflow: auto;
+  color: var(--whisk-muted);
+}
+.whisk-conversation-compose {
+  border-top: 1px solid var(--whisk-border);
+  padding-top: 12px;
+}
+.whisk-toolbar-end .whisk-tool {
+  min-width: 23px;
 }
 .whisk-eyebrow {
   display: block;
@@ -1416,8 +1501,8 @@
 }
 @container (max-width: 440px) {
   .whisk-toolbar {
-    padding: 0 12px;
-    gap: 6px;
+    padding: 0 8px;
+    gap: 4px;
   }
   .whisk-toolbar-start,
   .whisk-toolbar-end {
@@ -1428,7 +1513,7 @@
     padding: 5px 7px;
   }
   .whisk-toolbar-end .whisk-tool {
-    width: 27px;
+    width: 24px;
   }
 }
 @media (hover: none), (prefers-reduced-motion: reduce) {

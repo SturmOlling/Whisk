@@ -1,7 +1,7 @@
 import { randomUUID } from "../lib/utils";
 import * as Schema from "effect/Schema";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ModelSelection, ProjectId, ThreadId } from "@t3tools/contracts";
 
 const Text = Schema.String.check(Schema.isMaxLength(200_000));
 const ShortText = Schema.String.check(Schema.isMaxLength(2_000));
@@ -26,6 +26,14 @@ const Design = Schema.Struct({
   font: Font,
   accent: Color,
 });
+const DEFAULT_DESIGN = {
+  audience: "",
+  destination: "",
+  instructions: "",
+  layout: "editorial",
+  font: "serif",
+  accent: "#486556",
+} satisfies typeof Design.Type;
 const Annotation = Schema.Struct({
   id: ShortText,
   kind: Schema.Literals(["good", "unclear", "comment"]),
@@ -46,6 +54,26 @@ const Todo = Schema.Struct({
   text: ShortText,
   done: Schema.Boolean,
   annotationId: Schema.NullOr(ShortText),
+});
+const ConversationTurn = Schema.Struct({
+  id: MessageId,
+  text: ShortText,
+  source: ShortText,
+  quote: Schema.optional(ShortText),
+  revisionId: Schema.optional(ShortText),
+  todos: Schema.Array(Schema.Struct({ id: ShortText, source: ShortText })),
+  applied: Schema.Array(
+    Schema.Struct({
+      index: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+      targetId: ShortText,
+    }),
+  ),
+});
+const Conversation = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  modelSelection: ModelSelection,
+  turns: Schema.Array(ConversationTurn),
 });
 const Block = Schema.Struct({
   kind: Schema.Literals([
@@ -72,15 +100,29 @@ const Block = Schema.Struct({
     ),
   ),
 });
+const Revision = Schema.Struct({
+  id: ShortText,
+  name: ShortText,
+  createdAt: Schema.String,
+  title: ShortText,
+  blocks: Schema.Array(Block),
+});
 const Folder = Schema.Struct({
   environmentId: EnvironmentId,
   projectId: ProjectId,
   path: ShortText,
 });
-const Project = Schema.Struct({ id: ShortText, name: ShortText, folder: Schema.NullOr(Folder) });
+const Project = Schema.Struct({
+  id: ShortText,
+  name: ShortText,
+  folder: Schema.NullOr(Folder),
+  standalone: Schema.optional(Schema.Boolean),
+});
 const Document = Schema.Struct({
   id: ShortText,
   projectId: ShortText,
+  // The storage project and the project supplying writing context may differ.
+  contextProjectId: Schema.optional(Schema.NullOr(ShortText)),
   title: ShortText,
   text: Text,
   context: Text,
@@ -97,6 +139,8 @@ const Document = Schema.Struct({
   annotations: Schema.Array(Annotation),
   todos: Schema.Array(Todo),
   blocks: Schema.Array(Block),
+  revisions: Schema.optional(Schema.Array(Revision)),
+  conversation: Schema.optional(Conversation),
   fileName: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[^/\\\0]+\.md$/i))),
 });
 const Workspace = Schema.Struct({
@@ -107,7 +151,7 @@ const Workspace = Schema.Struct({
   view: Schema.Literals(["sparse", "designed", "review"]),
   includeOutline: Schema.Boolean,
   leftOpen: Schema.Boolean,
-  rightPanel: Schema.NullOr(Schema.Literals(["context", "todos", "designer"])),
+  rightPanel: Schema.NullOr(Schema.Literals(["context", "todos", "designer", "conversation"])),
   preferences: Schema.Struct({
     font: Font,
     fontSize: Schema.Number.check(Schema.isBetween({ minimum: 16, maximum: 32 })),
@@ -120,12 +164,60 @@ export type WritingWorkspaceState = typeof Workspace.Type;
 export type WritingAssistance = typeof AssistantOutput.Type;
 export type WritingAnnotation = typeof Annotation.Type;
 export type WritingTodo = typeof Todo.Type;
+export type WritingConversation = typeof Conversation.Type;
+export type WritingConversationTurn = typeof ConversationTurn.Type;
 export type WritingPurpose = "outline" | "design" | { kind: "highlight"; annotationId: string };
 export type WritingBlock = typeof Block.Type;
+export type WritingRevision = typeof Revision.Type;
 export type WritingProject = typeof Project.Type;
 export type WritingFolder = typeof Folder.Type;
 
 export const WRITING_STORAGE_KEY = "whisk:writing:v1";
+
+export function writingContextProject(
+  document: WritingDocument,
+  projects: readonly WritingProject[],
+): WritingProject | undefined {
+  const id =
+    document.contextProjectId === undefined ? document.projectId : document.contextProjectId;
+  return projects.find((project) => project.id === id && !project.standalone);
+}
+
+export function writingHeadline(document: Pick<WritingDocument, "title" | "text">): string {
+  return (
+    document.title.trim() ||
+    document.text
+      .split("\n")
+      .find((line) => line.trim())
+      ?.trim()
+      .slice(0, 120) ||
+    "Untitled"
+  );
+}
+
+export function newStandaloneProject(): WritingProject {
+  return { id: randomUUID(), name: "My writing", folder: null, standalone: true };
+}
+
+export function hasWritingContent(document: WritingDocument): boolean {
+  return Boolean(
+    document.fileName ||
+    document.title.trim() ||
+    document.text.trim() ||
+    document.context ||
+    document.annotations.length ||
+    document.todos.length ||
+    document.contextProjectId ||
+    document.revisions?.length ||
+    document.conversation ||
+    document.assistance ||
+    Object.keys(document.answers).length ||
+    document.blocks.some((block) => block.kind !== "paragraph") ||
+    Object.entries(DEFAULT_DESIGN).some(
+      ([key, value]) => document.design[key as keyof typeof DEFAULT_DESIGN] !== value,
+    ),
+  );
+}
 
 export function newWritingDocument(projectId: string): WritingDocument {
   return {
@@ -135,14 +227,7 @@ export function newWritingDocument(projectId: string): WritingDocument {
     text: "",
     context: "",
     answers: {},
-    design: {
-      audience: "",
-      destination: "",
-      instructions: "",
-      layout: "editorial",
-      font: "serif",
-      accent: "#486556",
-    },
+    design: DEFAULT_DESIGN,
     assistance: null,
     updatedAt: new Date().toISOString(),
     annotations: [],
@@ -153,7 +238,7 @@ export function newWritingDocument(projectId: string): WritingDocument {
 }
 
 export function newWritingWorkspace(): WritingWorkspaceState {
-  const project = { id: randomUUID(), name: "My writing", folder: null };
+  const project = newStandaloneProject();
   const document = newWritingDocument(project.id);
   return {
     version: 1,
@@ -188,6 +273,7 @@ const StoredWorkspace = Schema.Struct({
 const decodeWorkspace = Schema.decodeUnknownSync(Schema.fromJsonString(StoredWorkspace));
 const decodeAssistance = Schema.decodeUnknownSync(Schema.fromJsonString(AssistantOutput));
 const decodeDocument = Schema.decodeUnknownSync(Schema.fromJsonString(Document));
+export const decodeWritingRevision = Schema.decodeUnknownSync(Schema.fromJsonString(Revision));
 const decodeHighlightReply = Schema.decodeSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -229,15 +315,20 @@ export function decodeWritingWorkspace(raw: string): WritingWorkspaceState {
 function invalidWritingDocument(document: WritingDocument): boolean {
   return (
     document.blocks.map((block) => block.text).join("\n") !== document.text ||
-    document.blocks.some((block) =>
-      block.marks?.some(
-        (mark, index, marks) =>
-          mark.end > block.text.length ||
-          mark.start >= mark.end ||
-          mark.start < (marks[index - 1]?.end ?? 0) ||
-          (!mark.bold && !mark.italic),
-      ),
-    ) ||
+    invalidWritingBlocks(document.blocks) ||
+    (document.revisions !== undefined &&
+      (new Set(document.revisions.map((revision) => revision.id)).size !==
+        document.revisions.length ||
+        document.revisions.some(
+          (revision) =>
+            !revision.id ||
+            !revision.name.trim() ||
+            revision.blocks.map((block) => block.text).join("\n").length > 200_000 ||
+            invalidWritingBlocks(revision.blocks),
+        ))) ||
+    (document.conversation !== undefined &&
+      new Set(document.conversation.turns.map((turn) => turn.id)).size !==
+        document.conversation.turns.length) ||
     new Set(document.annotations.map((annotation) => annotation.id)).size !==
       document.annotations.length ||
     new Set(document.todos.map((todo) => todo.id)).size !== document.todos.length ||
@@ -247,6 +338,51 @@ function invalidWritingDocument(document: WritingDocument): boolean {
         !document.annotations.some((annotation) => annotation.id === todo.annotationId),
     )
   );
+}
+
+function invalidWritingBlocks(blocks: readonly WritingBlock[]): boolean {
+  return blocks.some((block) =>
+    block.marks?.some(
+      (mark, index, marks) =>
+        mark.end > block.text.length ||
+        mark.start >= mark.end ||
+        mark.start < (marks[index - 1]?.end ?? 0) ||
+        (!mark.bold && !mark.italic),
+    ),
+  );
+}
+
+export function markWritingRevision(document: WritingDocument, name: string): WritingDocument {
+  return {
+    ...document,
+    revisions: [
+      ...(document.revisions ?? []),
+      {
+        id: randomUUID(),
+        name: name.trim() || `Revision ${(document.revisions?.length ?? 0) + 1}`,
+        createdAt: new Date().toISOString(),
+        title: document.title,
+        blocks: document.blocks,
+      },
+    ],
+  };
+}
+
+export function restoreWritingRevision(document: WritingDocument, id: string): WritingDocument {
+  const revision = document.revisions?.find((item) => item.id === id);
+  if (!revision) return document;
+  const text = revision.blocks.map((block) => block.text).join("\n");
+  if (
+    document.title === revision.title &&
+    JSON.stringify(document.blocks) === JSON.stringify(revision.blocks)
+  )
+    return document;
+  return {
+    ...markWritingRevision(document, `Before restoring ${revision.name}`.slice(0, 2_000)),
+    title: revision.title,
+    text,
+    blocks: revision.blocks,
+  };
 }
 
 export function decodeWritingDocument(raw: string): WritingDocument {
@@ -306,6 +442,7 @@ export function applyWritingAssistance(
 export function writingAssistantPrompt(
   document: WritingDocument,
   purpose: WritingPurpose = "outline",
+  project?: { name: string; documents: readonly { title: string; text: string }[] },
 ): string {
   if (typeof purpose === "object") {
     const annotation = document.annotations.find((item) => item.id === purpose.annotationId);
@@ -322,6 +459,7 @@ export function writingAssistantPrompt(
         kind: annotation.kind,
         passageStillPresent: findWritingAnchor(document.text, annotation) !== null,
         request: annotation.note || "Suggest how to resolve or improve this passage.",
+        project,
       }),
     ].join("\n\n");
   }
@@ -344,8 +482,25 @@ export function writingAssistantPrompt(
       intent: document.context,
       answers: document.answers,
       design: document.design,
+      project,
     }),
   ].join("\n\n");
+}
+
+export function setWritingTodoDone(
+  document: WritingDocument,
+  id: string,
+  done: boolean,
+): WritingDocument {
+  const todo = document.todos.find((item) => item.id === id);
+  if (!todo) return document;
+  return {
+    ...document,
+    todos: document.todos.map((item) => (item.id === id ? { ...item, done } : item)),
+    annotations: document.annotations.map((item) =>
+      item.id === todo.annotationId ? { ...item, resolved: done } : item,
+    ),
+  };
 }
 
 export function newWritingAnnotation(
@@ -496,7 +651,7 @@ export function isHighlightReplyStale(
   );
 }
 
-export function documentMarkdown(document: WritingDocument): string {
+export function documentMarkdown(document: Pick<WritingDocument, "title" | "blocks">): string {
   let number = 0;
   const body = document.blocks
     .map((block) => {
@@ -610,7 +765,17 @@ export function createWritingStore(storage: Pick<Storage, "getItem" | "setItem">
       // A backup never grants permission to overwrite a folder on this machine.
       update(() => ({
         ...imported,
-        projects: imported.projects.map((project) => ({ ...project, folder: null })),
+        projects: imported.projects.map(({ standalone: _standalone, ...project }) => ({
+          ...project,
+          folder: null,
+        })),
+        documents: imported.documents.map((document) =>
+          imported.projects.some(
+            (project) => project.standalone && project.id === document.projectId,
+          ) && document.contextProjectId === undefined
+            ? { ...document, contextProjectId: null }
+            : document,
+        ),
       }));
     },
     updateDocument: (id: string, change: (document: WritingDocument) => WritingDocument) =>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
@@ -16,7 +16,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { readProjects, waitForProject } from "../state/entities";
-import { readEnvironmentScope } from "../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { newProjectId } from "../lib/utils";
 import { readLocalApi } from "../localApi";
@@ -132,12 +132,32 @@ export interface WritingFolderActions {
   primaryId: EnvironmentId | null;
   browse: typeof browse;
   pickNativeFolder: ((initialPath: string) => Promise<string | null>) | null;
+  retryDefault?: (projectId: string) => void;
+}
+
+async function defaultWritingPath(environmentId: EnvironmentId) {
+  const { parentPath } = await browse(environmentId, "~/");
+  const separator = parentPath.includes("\\") ? "\\" : "/";
+  return [parentPath.replace(/[/\\]+$/, ""), "Documents", "Whisk"].join(separator);
 }
 
 export function useWritingFiles(store: WritingStore): WritingFolderActions {
   const { environments, isReady } = useEnvironments();
   const primaryId = usePrimaryEnvironmentId();
   const primary = environments.find((environment) => environment.environmentId === primaryId);
+  const canRead = useEnvironmentScope(primaryId, AuthFilesystemReadScope);
+  const canWrite = useEnvironmentScope(primaryId, AuthFilesystemWriteScope);
+  const canCreate = useEnvironmentScope(primaryId, AuthOrchestrationOperateScope);
+  const standalone = useSyncExternalStore(store.subscribe, () =>
+    store.getSnapshot().workspace.projects.find((project) => project.standalone),
+  );
+  const localDesktop = Boolean(
+    typeof window !== "undefined" &&
+    window.desktopBridge &&
+    primary &&
+    isDesktopLocalConnectionTarget(primary.entry.target),
+  );
+  const openingDefault = useRef<string | null>(null);
   const [files] = useState(() =>
     createWritingFiles(store, fileApi, {
       getItem: (key) => localStorage.getItem(key),
@@ -148,21 +168,42 @@ export function useWritingFiles(store: WritingStore): WritingFolderActions {
   useEffect(() => {
     if (isReady) return files.start();
   }, [files, isReady]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds the standalone library to the authorized local desktop environment
+  useEffect(() => {
+    if (
+      !isReady ||
+      !localDesktop ||
+      !primaryId ||
+      !canRead ||
+      !canWrite ||
+      !canCreate ||
+      !standalone ||
+      standalone.folder
+    )
+      return;
+    const key = `${primaryId}:${standalone.id}`;
+    if (openingDefault.current === key) return;
+    openingDefault.current = key;
+    void files.openDefault(primaryId, standalone.id, () => defaultWritingPath(primaryId));
+  }, [files, isReady, localDesktop, primaryId, standalone, canRead, canWrite, canCreate]);
   return {
     files,
     primaryId,
+    ...(localDesktop && primaryId
+      ? {
+          retryDefault: (id: string) => {
+            void files.openDefault(primaryId, id, () => defaultWritingPath(primaryId));
+          },
+        }
+      : {}),
     browse,
     environments: environments.map((environment) => ({
       id: environment.environmentId,
       label: environment.label,
     })),
-    pickNativeFolder:
-      typeof window !== "undefined" &&
-      window.desktopBridge &&
-      primary &&
-      isDesktopLocalConnectionTarget(primary.entry.target)
-        ? (initialPath) =>
-            readLocalApi()?.dialogs.pickFolder({ initialPath }) ?? Promise.resolve(null)
-        : null,
+    pickNativeFolder: localDesktop
+      ? (initialPath) =>
+          readLocalApi()?.dialogs.pickFolder({ initialPath }) ?? Promise.resolve(null)
+      : null,
   };
 }

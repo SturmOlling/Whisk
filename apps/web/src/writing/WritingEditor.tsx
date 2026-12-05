@@ -135,6 +135,7 @@ export function WritingEditor({
   hidden,
   audience,
   readOnly = false,
+  autoFocus = false,
   onChange,
   onSelect,
   ref,
@@ -143,6 +144,7 @@ export function WritingEditor({
   hidden: boolean;
   audience: string;
   readOnly?: boolean;
+  autoFocus?: boolean;
   onChange: (writing: Pick<WritingDocument, "title" | "text" | "blocks">) => void;
   onSelect: (selection: WritingSelection | null) => void;
   ref: Ref<WritingEditorHandle>;
@@ -152,6 +154,7 @@ export function WritingEditor({
     extensions,
     content: writingEditorContent(document),
     editable: !readOnly,
+    autofocus: autoFocus ? "start" : false,
     editorProps: {
       attributes: {
         class: "whisk-editor",

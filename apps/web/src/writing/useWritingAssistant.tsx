@@ -19,6 +19,7 @@ import {
 import { useEnvironmentScope } from "../state/session";
 import { useEnvironmentThread, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { useAtomCommand } from "../state/use-atom-command";
 import { primaryServerSettingsAtom } from "../state/server";
 import { useProjects } from "../state/entities";
 import { newMessageId, newThreadId } from "../lib/utils";
@@ -33,6 +34,12 @@ import {
   type WritingStore,
   type WritingPurpose,
 } from "./writing.logic";
+import {
+  prepareWritingTurn,
+  readWritingTurnDraft,
+  writingProjectContext,
+  type WritingConversationInput,
+} from "./writing.conversation";
 import type { WritingAssistant } from "./WritingWorkspace";
 
 const nowIso = () => new Date().toISOString();
@@ -50,26 +57,39 @@ interface Request {
 const UNUSABLE_RESPONSE =
   "The assistant did not return a usable response. Your draft and previous suggestions are unchanged. Open its thread to inspect the response or try again.";
 
-export function useWritingAssistant(folder: WritingFolder | null | undefined): WritingAssistant {
+const activeRun = (status: string) =>
+  ["preparing", "queued", "starting", "running", "waiting"].includes(status);
+
+export function useWritingAssistant(
+  folder: WritingFolder | null | undefined,
+  document: WritingDocument,
+  store: WritingStore,
+): WritingAssistant {
   const primaryId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
   const settings = useAtomValue(primaryServerSettingsAtom);
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
-  const environmentId = folder?.environmentId ?? primaryId ?? scratchEnvironmentId(null);
+  const binding = document.conversation;
+  const environmentId =
+    binding?.environmentId ?? folder?.environmentId ?? primaryId ?? scratchEnvironmentId(null);
   const projects = useProjects().filter(
     (project) => project.environmentId === environmentId && project.archivedAt == null,
   );
   const [projectChoice, setProjectChoice] = useState("");
+  const hasScratch = scratchWorkspaceRootFor(environmentId) !== null;
   const workspaceProject =
-    projects.find((project) => project.id === projectChoice) ??
-    projects.find((project) => project.id === folder?.projectId) ??
-    projects[0];
-  const hasWorkspace =
-    workspaceProject !== undefined || scratchWorkspaceRootFor(environmentId) !== null;
+    projectChoice === "scratch" && hasScratch
+      ? undefined
+      : (projects.find((project) => project.id === projectChoice) ??
+        projects.find((project) => project.id === folder?.projectId));
+  const hasWorkspace = workspaceProject !== undefined || hasScratch;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const interrupt = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
+  const loadEarlierHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
     reportFailure: false,
   });
   const [choice, setChoice] = useState("");
@@ -80,6 +100,16 @@ export function useWritingAssistant(folder: WritingFolder | null | undefined): W
   const generation = useRef(0);
   const consumed = useRef<ThreadId | null>(null);
   const detail = useEnvironmentThread(request?.environmentId ?? null, request?.threadId ?? null);
+  const conversationDetail = useEnvironmentThread(
+    binding?.environmentId ?? null,
+    binding?.threadId ?? null,
+  );
+  const conversationProjection = Option.getOrUndefined(conversationDetail.data);
+  const sendingRef = useRef(new Set<string>());
+  const [sending, setSending] = useState<ReadonlySet<string>>(new Set());
+  const [conversationErrors, setConversationErrors] = useState<Readonly<Record<string, string>>>(
+    {},
+  );
   const providers = environmentId === null ? [] : (providersByEnvironment.get(environmentId) ?? []);
   const options = providers
     .filter(
@@ -113,6 +143,141 @@ export function useWritingAssistant(folder: WritingFolder | null | undefined): W
         option.selection.model === preferred.model,
     ) ??
     options[0];
+  const messages = (() => {
+    const runs = new Map(conversationProjection?.runs.map((run) => [run.userMessageId, run]));
+    const prompts = new Map<MessageId, string>();
+    const replies = new Map<string, { text: string; streaming: boolean }>();
+    for (const message of conversationProjection?.messages ?? []) {
+      if (message.role === "user") prompts.set(message.id, message.text);
+      if (message.role === "assistant" && message.runId) replies.set(message.runId, message);
+    }
+    // Older pages add timeline items without repopulating the message projection.
+    for (const { item } of conversationProjection?.visibleTurnItems ?? []) {
+      if (item.type === "user_message" && !item.textOmitted) prompts.set(item.messageId, item.text);
+      if (item.type === "assistant_message" && item.runId && !item.textOmitted)
+        replies.set(item.runId, item);
+    }
+    return (binding?.turns ?? []).map((turn) => {
+      const run = runs.get(turn.id);
+      const reply = run && replies.get(run.id);
+      return {
+        turn,
+        status: run?.status,
+        text: reply?.text ?? "",
+        streaming: reply?.streaming ?? false,
+        earlierDraft: readWritingTurnDraft(prompts.get(turn.id)),
+      };
+    });
+  })();
+  const lastMessage = messages.at(-1);
+  const conversationError =
+    Option.getOrUndefined(conversationDetail.error) ??
+    (conversationDetail.status === "deleted"
+      ? "The original conversation is no longer available on its environment."
+      : null) ??
+    conversationErrors[document.id] ??
+    null;
+  const conversationBusy =
+    sending.has(document.id) ||
+    Boolean(
+      lastMessage && (lastMessage.status ? activeRun(lastMessage.status) : !conversationError),
+    );
+  const conversationModel = binding?.modelSelection ?? selected?.selection;
+  const conversationAvailable =
+    canOperate &&
+    environmentId !== null &&
+    conversationModel !== undefined &&
+    (binding
+      ? conversationDetail.status !== "deleted" &&
+        Option.isNone(conversationDetail.error) &&
+        options.some(
+          (option) =>
+            option.selection.instanceId === binding.modelSelection.instanceId &&
+            option.selection.model === binding.modelSelection.model,
+        )
+      : hasWorkspace);
+
+  const sendConversation = async (input: WritingConversationInput) => {
+    if (
+      !input.text.trim() ||
+      conversationBusy ||
+      sendingRef.current.has(document.id) ||
+      !conversationAvailable ||
+      environmentId === null ||
+      !conversationModel
+    )
+      return false;
+    const id = document.id;
+    sendingRef.current.add(id);
+    setSending(new Set(sendingRef.current));
+    setConversationErrors((current) => ({ ...current, [id]: "" }));
+    return (async () => {
+      const workspace = store.getSnapshot().workspace;
+      const original = workspace.documents.find((item) => item.id === id);
+      if (!original) return false;
+      const conversation = original.conversation;
+      const project = conversation
+        ? null
+        : (workspaceProject ??
+          (await openScratchProject(environmentId, "Could not open the writing conversation")));
+      if (!conversation && !project)
+        throw new Error("Could not open a workspace for the conversation.");
+      const threadId = conversation?.threadId ?? newThreadId();
+      const messageId = newMessageId();
+      const { turn, prompt } = prepareWritingTurn(messageId, original, workspace, input);
+      const result = await startTurn({
+        environmentId,
+        input: {
+          threadId,
+          message: { messageId, role: "user", text: prompt, attachments: [] },
+          modelSelection: conversationModel,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          ...(project
+            ? {
+                bootstrap: {
+                  createThread: {
+                    projectId: project.id,
+                    title: `Writing conversation: ${(original.title || "Untitled").slice(0, 100)}`,
+                    modelSelection: conversationModel,
+                    runtimeMode: "approval-required",
+                    interactionMode: "default",
+                    branch: null,
+                    worktreePath: null,
+                    createdAt: nowIso(),
+                  },
+                },
+              }
+            : {}),
+        },
+      });
+      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      store.updateDocument(id, (current) => {
+        if (current.conversation?.threadId !== conversation?.threadId) return current;
+        return {
+          ...current,
+          conversation: {
+            threadId,
+            environmentId,
+            modelSelection: conversationModel,
+            turns: [...(current.conversation?.turns ?? []), turn],
+          },
+        };
+      });
+      return true;
+    })()
+      .catch((cause: unknown) => {
+        setConversationErrors((current) => ({
+          ...current,
+          [id]: cause instanceof Error ? cause.message : "Could not send this message.",
+        }));
+        return false;
+      })
+      .finally(() => {
+        sendingRef.current.delete(id);
+        setSending(new Set(sendingRef.current));
+      });
+  };
 
   const receive = useEffectEvent((state: typeof detail, activeRequest: Request | null) => {
     if (!activeRequest || consumed.current === activeRequest.threadId) return;
@@ -222,7 +387,11 @@ export function useWritingAssistant(folder: WritingFolder | null | undefined): W
           message: {
             messageId: nextRequest.messageId,
             role: "user",
-            text: writingAssistantPrompt(document, purpose),
+            text: writingAssistantPrompt(
+              document,
+              purpose,
+              writingProjectContext(document, store.getSnapshot().workspace),
+            ),
             attachments: [],
           },
           modelSelection: selected.selection,
@@ -292,6 +461,41 @@ export function useWritingAssistant(folder: WritingFolder | null | undefined): W
               : "Connect an agent to get outlines and optional questions.",
     error,
     thread: request ? scopeThreadRef(request.environmentId, request.threadId) : null,
+    conversation: {
+      available: conversationAvailable,
+      busy: conversationBusy,
+      error: conversationError || null,
+      thread: binding ? scopeThreadRef(binding.environmentId, binding.threadId) : null,
+      messages,
+      ...(binding && (conversationDetail.history.hasMoreHistory || conversationDetail.history.error)
+        ? {
+            history: {
+              loading: conversationDetail.history.loading,
+              error: conversationDetail.history.error,
+              load: () => {
+                void loadEarlierHistory({
+                  environmentId: binding.environmentId,
+                  input: { threadId: binding.threadId },
+                });
+              },
+            },
+          }
+        : {}),
+      send: sendConversation,
+      stop: () => {
+        if (!binding) return;
+        void interrupt({
+          environmentId: binding.environmentId,
+          input: { threadId: binding.threadId },
+        }).then((result) => {
+          if (result._tag === "Failure")
+            setConversationErrors((current) => ({
+              ...current,
+              [document.id]: "Could not stop the conversation turn.",
+            }));
+        });
+      },
+    },
     generate: (document, store, purpose) => {
       void generate(document, store, purpose);
     },
@@ -315,15 +519,22 @@ export function useWritingAssistant(folder: WritingFolder | null | undefined): W
             ))}
           </select>
         </label>
-        {projects.length > 0 && (
+        {(projects.length > 0 || hasScratch) && (
           <label className="whisk-field">
             <span>Assistant workspace</span>
             <select
               aria-label="Assistant workspace"
               disabled={busy}
-              value={workspaceProject?.id ?? ""}
+              value={workspaceProject?.id ?? (hasScratch ? "scratch" : "")}
               onChange={(event) => setProjectChoice(event.target.value)}
             >
+              {hasScratch ? (
+                <option value="scratch">Scratch workspace</option>
+              ) : (
+                <option value="" disabled>
+                  Choose a workspace
+                </option>
+              )}
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>
                   {project.title}

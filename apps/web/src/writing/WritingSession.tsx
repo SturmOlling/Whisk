@@ -1,5 +1,5 @@
 import { createContext, use, useState, useSyncExternalStore, type ReactNode } from "react";
-import { createWritingStore, type WritingStore } from "./writing.logic";
+import { createWritingStore, writingContextProject, type WritingStore } from "./writing.logic";
 import { useWritingAssistant } from "./useWritingAssistant";
 import type { WritingAssistant } from "./WritingWorkspace";
 import { useWritingFiles, type WritingFolderActions } from "./useWritingFiles";
@@ -17,14 +17,10 @@ export function WritingSessionProvider({ children }: { children: ReactNode }) {
       setItem: (key, value) => window.localStorage.setItem(key, value),
     }),
   );
-  const folder = useSyncExternalStore(store.subscribe, () => {
-    const { workspace } = store.getSnapshot();
-    const projectId = workspace.documents.find(
-      (item) => item.id === workspace.activeDocumentId,
-    )?.projectId;
-    return workspace.projects.find((item) => item.id === projectId)?.folder ?? null;
-  });
-  const assistant = useWritingAssistant(folder);
+  const { workspace } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const document = workspace.documents.find((item) => item.id === workspace.activeDocumentId)!;
+  const folder = writingContextProject(document, workspace.projects)?.folder;
+  const assistant = useWritingAssistant(folder, document, store);
   const folders = useWritingFiles(store);
   return <Session value={{ store, assistant, folders }}>{children}</Session>;
 }

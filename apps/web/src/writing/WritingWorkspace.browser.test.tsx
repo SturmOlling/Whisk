@@ -12,8 +12,15 @@ import {
   plainWritingBlocks,
 } from "./writing.logic";
 import { createWritingFiles, type WritingFileApi } from "./writing.files";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type { WritingFolderActions } from "./useWritingFiles";
+import { prepareWritingTurn } from "./writing.conversation";
 import "../index.css";
 
 function folderActions(
@@ -74,6 +81,138 @@ async function typeBody(editor: Locator, text: string) {
   await page.elementLocator(editor.element().querySelector("p")!).click();
   await userEvent.keyboard(text);
 }
+
+it("opens a blank editor, uses its headline, and keeps revisions when filing the draft", async () => {
+  await page.viewport(1440, 900);
+  const { store, storage, assistant } = setup();
+  store.update((state) => ({
+    ...state,
+    projects: [...state.projects, { id: "essays", name: "Essays", folder: null }],
+  }));
+  await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
+  const editor = screen.getByRole("textbox", { name: "Your writing" });
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("A place to start{Enter}My first paragraph.");
+  const initial = store.getSnapshot().workspace.documents[0]!;
+  expect(initial.title).toBe("A place to start");
+  expect(initial.text).toBe("My first paragraph.");
+  await expect
+    .element(
+      screen
+        .getByRole("navigation", { name: "Unfiled documents" })
+        .getByRole("button", { name: "A place to start" }),
+    )
+    .toBeVisible();
+  await screen.getByRole("combobox", { name: "Document project" }).selectOptions("essays");
+  await expect
+    .element(
+      screen
+        .getByRole("navigation", { name: "Writing projects" })
+        .getByRole("button", { name: "A place to start" }),
+    )
+    .toBeVisible();
+  expect(store.getSnapshot().workspace.documents[0]!.projectId).toBe(initial.projectId);
+  expect(store.getSnapshot().workspace.activeDocumentId).toBe(initial.id);
+  await screen.getByRole("button", { name: "Revision history", exact: true }).click();
+  const history = page.getByRole("dialog", { name: "Revision history" });
+  await history.getByRole("textbox", { name: "Revision name" }).fill("Before the rewrite");
+  await history.getByRole("button", { name: "Mark revision" }).click();
+  await history.getByRole("button", { name: "Close revision history" }).click();
+  await act(() =>
+    store.updateDocument(initial.id, (item) => ({ ...item, text: "A second version." })),
+  );
+  await screen.getByRole("button", { name: "Revision history", exact: true }).click();
+  await history.getByRole("button", { name: "Restore as current draft" }).click();
+  await expect
+    .element(page.elementLocator(editor.element().querySelector("p")!))
+    .toHaveTextContent("My first paragraph.");
+  const saved = createWritingStore(storage).getSnapshot().workspace.documents[0]!;
+  expect(saved.contextProjectId).toBe("essays");
+  expect(saved.revisions?.map((item) => item.name)).toEqual([
+    "Before the rewrite",
+    "Before restoring Before the rewrite",
+  ]);
+});
+
+it("applies an agent reply to the existing notes and todos after the author approves", async () => {
+  await page.viewport(1440, 900);
+  const { store, assistant } = setup();
+  const id = store.getSnapshot().workspace.activeDocumentId;
+  const text = "This passage needs more context.";
+  store.updateDocument(id, (item) => ({
+    ...item,
+    text,
+    todos: [{ id: "intro", text: "Write intro", done: false, annotationId: null }],
+  }));
+  const workspace = store.getSnapshot().workspace;
+  const { turn } = prepareWritingTurn(
+    MessageId.make("message"),
+    workspace.documents[0]!,
+    workspace,
+    { text: "Review this and check off the intro." },
+  );
+  store.updateDocument(id, (item) => ({
+    ...item,
+    conversation: {
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "test" },
+      turns: [turn],
+    },
+  }));
+  await using screen = await render(
+    <WritingWorkspace
+      store={store}
+      assistant={{
+        ...assistant,
+        conversation: {
+          available: true,
+          busy: false,
+          error: null,
+          thread: null,
+          stop: () => {},
+          send: async () => true,
+          messages: [
+            {
+              turn,
+              earlierDraft: text,
+              status: "completed",
+              streaming: false,
+              text: JSON.stringify({
+                reply: "The opening is in place.",
+                actions: [
+                  {
+                    kind: "add_annotation",
+                    quote: text,
+                    highlight: "unclear",
+                    note: "Add the missing source.",
+                  },
+                  { kind: "add_todo", text: "Find the source" },
+                  { kind: "set_todo_done", todoId: "intro", done: true },
+                ],
+              }),
+            },
+          ],
+        },
+      }}
+    />,
+  );
+  await screen.getByRole("button", { name: "Discuss document" }).click();
+  await expect.element(screen.getByText("The opening is in place.")).toBeVisible();
+  expect(store.getSnapshot().workspace.documents[0]!.todos[0]!.done).toBe(false);
+  await screen.getByRole("button", { name: "Apply all" }).click();
+  await screen
+    .getByRole("group", { name: "Right pane" })
+    .getByRole("button", { name: "Todos" })
+    .click();
+  await expect.element(screen.getByRole("checkbox", { name: "Write intro" })).toBeChecked();
+  await expect.element(screen.getByRole("checkbox", { name: "Find the source" })).not.toBeChecked();
+  await screen.getByRole("button", { name: "Review", exact: true }).click();
+  await expect
+    .element(screen.getByRole("button", { name: `Unclear highlight: ${text}` }))
+    .toBeVisible();
+  expect(store.getSnapshot().workspace.documents[0]!.text).toBe(text);
+});
 
 it("turns a selection into a private note, a linked todo, and a direct agent request without changing the draft", async () => {
   await page.viewport(1440, 900);
@@ -849,8 +988,8 @@ it("keeps suggestions out of authored text until accepted and switches between i
     .toBeVisible();
   await screen.getByRole("button", { name: "New document" }).click();
   await expect.poll(() => editor.element().textContent).toBe("");
-  const files = screen.getByRole("navigation", { name: "Writing projects" });
-  await files.getByRole("button", { name: "Untitled", exact: true }).first().click();
+  const files = screen.getByRole("navigation", { name: "Unfiled documents" });
+  await files.getByRole("button", { name: "My opening.", exact: true }).click();
   expect(
     store.getSnapshot().workspace.documents.find((document) => document.id === original.id)!.text,
   ).toBe("My opening.\nWhat comes next\nExplore an unexpected consequence.");

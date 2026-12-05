@@ -38,16 +38,25 @@ import {
   Bot,
   ListTodo,
   StickyNote,
+  History,
+  MessageSquare,
 } from "lucide-react";
 import {
   assistanceSource,
   createWritingStore,
   documentMarkdown,
+  markWritingRevision,
   newWritingDocument,
+  newStandaloneProject,
   newWritingAnnotation,
   saveWritingAnnotation,
+  setWritingTodoDone,
+  restoreWritingRevision,
+  writingContextProject,
+  writingHeadline,
   type WritingAnnotation,
   type WritingPurpose,
+  type WritingConversationTurn,
   type WritingDocument,
   type WritingStore,
   type WritingWorkspaceState,
@@ -66,6 +75,12 @@ import type { WritingFileStatus } from "./writing.files";
 import { WritingEditor, type WritingEditorHandle } from "./WritingEditor";
 import { WritingSelectionToolbar } from "./WritingSelectionToolbar";
 import { WritingFindBar } from "./WritingFindBar";
+import { WritingRevisionHistory } from "./WritingRevisionHistory";
+import { WritingConversationPanel } from "./WritingConversationPanel";
+import {
+  applyWritingConversationActions,
+  type WritingConversationInput,
+} from "./writing.conversation";
 import { clearWritingFind, collectWritingFindRanges, paintWritingFind } from "./writing.find";
 
 const EMPTY_FILE_STATUS: Readonly<Record<string, WritingFileStatus>> = {};
@@ -95,6 +110,22 @@ export interface WritingAssistant {
   ) => void;
   readonly cancel: () => void;
   readonly controls?: ReactNode;
+  readonly conversation?: {
+    readonly available: boolean;
+    readonly busy: boolean;
+    readonly error: string | null;
+    readonly thread: ScopedThreadRef | null;
+    readonly messages: readonly {
+      turn: WritingConversationTurn;
+      status: string | undefined;
+      text: string;
+      streaming: boolean;
+      earlierDraft: string | undefined;
+    }[];
+    readonly history?: { loading: boolean; error: string | null; load: () => void };
+    readonly send: (input: WritingConversationInput) => Promise<boolean>;
+    readonly stop: () => void;
+  };
 }
 
 const fonts = {
@@ -292,6 +323,9 @@ export function WritingWorkspace({
   const { workspace, error: saveError } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const document = workspace.documents.find((item) => item.id === workspace.activeDocumentId)!;
   const currentProject = workspace.projects.find((item) => item.id === document.projectId)!;
+  const standaloneProject = workspace.projects.find((item) => item.standalone);
+  const contextProject = writingContextProject(document, workspace.projects);
+  const projects = workspace.projects.filter((project) => !project.standalone);
   const fileStatuses = useSyncExternalStore(
     folders?.files.subscribe ?? noFileSubscription,
     folders?.files.getSnapshot ?? noFileStatus,
@@ -299,8 +333,10 @@ export function WritingWorkspace({
   const fileStatus = fileStatuses[currentProject.id];
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
+  const [revisionsOpen, setRevisionsOpen] = useState(false);
   const [projectDialogOpen, setProjectDialogOpen] = useState(false);
   const [projectToAttach, setProjectToAttach] = useState<string | null>(null);
+  const [documentToFile, setDocumentToFile] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [chromeVisible, setChromeVisible] = useState(true);
   const [selection, setSelection] = useState<WritingSelection | null>(null);
@@ -313,6 +349,19 @@ export function WritingWorkspace({
     edit?: boolean;
   } | null>(null);
   const [todoDraft, setTodoDraft] = useState({ documentId: "", text: "" });
+  const [conversationDrafts, setConversationDrafts] = useState<
+    Readonly<Record<string, WritingConversationInput>>
+  >({});
+  const conversationDraft = conversationDrafts[document.id] ?? { text: "" };
+  const setConversationDraft = (
+    draft: WritingConversationInput,
+    submitted?: WritingConversationInput,
+  ) =>
+    setConversationDrafts((current) =>
+      submitted && current[document.id] !== submitted
+        ? current
+        : { ...current, [document.id]: draft },
+    );
   // Find works over whatever text the current view shows. Navigation scrolls; edits only repaint.
   const [find, setFind] = useState({
     open: false,
@@ -372,7 +421,10 @@ export function WritingWorkspace({
     setSelection(null);
     if (view === "review" && workspace.view !== "review") {
       panelBeforeReview.current = workspace.rightPanel;
-      const openNotes = document.annotations.length > 0 && window.innerWidth > 850;
+      const openNotes =
+        workspace.rightPanel !== "conversation" &&
+        document.annotations.length > 0 &&
+        window.innerWidth > 850;
       store.update((state) => ({
         ...state,
         view,
@@ -395,15 +447,36 @@ export function WritingWorkspace({
       ...current,
       design: { ...current.design, ...values },
     }));
-  const addDocument = (projectId: string) => {
+  const addDocument = (contextProjectId: string | null = null) => {
     setSelection(null);
-    const next = newWritingDocument(projectId);
-    store.update((state) => ({
-      ...state,
-      documents: [...state.documents, next],
-      activeDocumentId: next.id,
-    }));
+    store.update((state) => {
+      const standalone = state.projects.find((project) => project.standalone);
+      const storage = standalone ?? newStandaloneProject();
+      const next = { ...newWritingDocument(storage.id), contextProjectId };
+      return {
+        ...state,
+        projects: standalone ? state.projects : [...state.projects, storage],
+        documents: [...state.documents, next],
+        activeDocumentId: next.id,
+        view: "sparse",
+      };
+    });
   };
+  const documentRow = (item: WritingDocument) => (
+    <button
+      type="button"
+      className="whisk-file"
+      key={item.id}
+      aria-current={item.id === document.id ? "page" : undefined}
+      onClick={() => {
+        setSelection(null);
+        store.update((state) => ({ ...state, activeDocumentId: item.id }));
+      }}
+    >
+      <FileText size={15} />
+      <span>{writingHeadline(item)}</span>
+    </button>
+  );
   const words = document.text.trim() ? document.text.trim().split(/\s+/u).length : 0;
   const stale =
     document.assistance !== null && document.assistance.source !== assistanceSource(document);
@@ -427,6 +500,7 @@ export function WritingWorkspace({
     chromeVisible ||
     settingsOpen ||
     agentSettingsOpen ||
+    revisionsOpen ||
     projectDialogOpen ||
     find.open ||
     pendingSelection !== null;
@@ -703,7 +777,7 @@ export function WritingWorkspace({
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
-          if (settingsOpen || agentSettingsOpen || projectDialogOpen) return;
+          if (settingsOpen || agentSettingsOpen || projectDialogOpen || revisionsOpen) return;
           if (pendingSelection) {
             setSelection(null);
             return;
@@ -732,20 +806,68 @@ export function WritingWorkspace({
             <strong>Whisk</strong>
             <span>Write something.</span>
           </div>
+          <button
+            type="button"
+            className="whisk-new-file whisk-new-document"
+            onClick={() => addDocument()}
+          >
+            <Plus size={16} /> New document
+          </button>
+          <nav aria-label="Unfiled documents">
+            <div className="whisk-sidebar-heading">Unfiled</div>
+            {workspace.documents
+              .filter((item) => !writingContextProject(item, workspace.projects))
+              .map(documentRow)}
+            {standaloneProject && !standaloneProject.folder && folders && !folders.retryDefault && (
+              <button
+                type="button"
+                className="whisk-project-folder-action"
+                onClick={() => {
+                  setProjectToAttach(standaloneProject.id);
+                  setDocumentToFile(null);
+                  setProjectDialogOpen(true);
+                }}
+              >
+                <FolderPlus size={12} /> Save to folder…
+              </button>
+            )}
+          </nav>
           <div className="whisk-sidebar-heading">
             <span>PROJECTS</span>
             <Tool
               label="New project"
               onClick={() => {
                 setProjectToAttach(null);
+                setDocumentToFile(null);
                 setProjectDialogOpen(true);
               }}
             >
               <FolderPlus size={16} />
             </Tool>
           </div>
+          <label className="whisk-document-project">
+            <span>Document project</span>
+            <select
+              value={contextProject?.id ?? ""}
+              onChange={(event) => {
+                if (event.target.value === "__new__") {
+                  setDocumentToFile(document.id);
+                  setProjectToAttach(null);
+                  setProjectDialogOpen(true);
+                } else patch({ contextProjectId: event.target.value || null });
+              }}
+            >
+              <option value="">Unfiled</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+              <option value="__new__">New project…</option>
+            </select>
+          </label>
           <nav aria-label="Writing projects">
-            {workspace.projects.map((project) => (
+            {projects.map((project) => (
               <details className="whisk-project" key={project.id} open>
                 <summary>
                   <ChevronDown size={14} />
@@ -777,29 +899,10 @@ export function WritingWorkspace({
                   </button>
                 )}
                 {workspace.documents
-                  .filter((item) => item.projectId === project.id)
-                  .map((item) => (
-                    <button
-                      type="button"
-                      className="whisk-file"
-                      key={item.id}
-                      aria-current={item.id === document.id ? "page" : undefined}
-                      onClick={() => {
-                        setSelection(null);
-                        store.update((state) => ({ ...state, activeDocumentId: item.id }));
-                      }}
-                    >
-                      <FileText size={15} />
-                      <span>{item.title || "Untitled"}</span>
-                    </button>
-                  ))}
-                <button
-                  type="button"
-                  className="whisk-new-file"
-                  onClick={() => addDocument(project.id)}
-                >
-                  <Plus size={14} /> New document
-                </button>
+                  .filter(
+                    (item) => writingContextProject(item, workspace.projects)?.id === project.id,
+                  )
+                  .map(documentRow)}
               </details>
             ))}
           </nav>
@@ -833,11 +936,7 @@ export function WritingWorkspace({
             >
               <PanelLeft size={17} />
             </Tool>
-            <span className="whisk-breadcrumb">
-              {workspace.projects.find((item) => item.id === document.projectId)?.name}
-              <span>/</span>
-              {document.title || "Untitled"}
-            </span>
+            <span className="whisk-breadcrumb">{writingHeadline(document)}</span>
           </div>
           <div className="whisk-views" role="group" aria-label="Writing view">
             {(
@@ -858,6 +957,9 @@ export function WritingWorkspace({
             ))}
           </div>
           <div className="whisk-toolbar-end">
+            <Tool label="Revision history" onClick={() => setRevisionsOpen(true)}>
+              <History size={17} />
+            </Tool>
             <Tool
               label="Find in document"
               active={find.open}
@@ -927,19 +1029,22 @@ export function WritingWorkspace({
                 <button
                   type="button"
                   onClick={() => {
-                    void folders?.files.flush(currentProject.id);
+                    if (currentProject.folder) void folders?.files.flush(currentProject.id);
+                    else folders?.retryDefault?.(currentProject.id);
                   }}
                 >
                   Retry file save
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void folders?.files.reload(currentProject.id);
-                  }}
-                >
-                  Reload folder, keep recovery copy
-                </button>
+                {currentProject.folder && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void folders?.files.reload(currentProject.id);
+                    }}
+                  >
+                    Reload folder, keep recovery copy
+                  </button>
+                )}
               </>
             )}
             <button
@@ -993,6 +1098,7 @@ export function WritingWorkspace({
               document={document}
               hidden={workspace.view === "review"}
               audience={workspace.view === "designed" ? document.design.audience : ""}
+              autoFocus={workspace.view === "sparse" && !document.title && !document.text}
               readOnly={fileStatus?.phase === "loading"}
               onSelect={setSelection}
               onChange={(writing) => {
@@ -1026,8 +1132,13 @@ export function WritingWorkspace({
             {saveError
               ? "Export to keep your work"
               : currentProject.folder
-                ? (fileStatus?.message ?? "Opening folder…")
-                : "Saved in this browser"}
+                ? fileStatus?.phase === "saved" &&
+                  /[/\\]Documents[/\\]Whisk[/\\]?$/i.test(currentProject.folder.path)
+                  ? "Saved to Documents/Whisk"
+                  : (fileStatus?.message ?? "Opening folder…")
+                : fileStatus?.phase === "error"
+                  ? "Saved in browser · Folder unavailable"
+                  : "Saved in this browser"}
           </span>
           <button
             type="button"
@@ -1043,6 +1154,13 @@ export function WritingWorkspace({
               <StickyNote size={14} /> Notes · {document.annotations.length}
             </button>
           )}
+          <button
+            type="button"
+            aria-label="Discuss document"
+            onClick={() => setPanel("conversation")}
+          >
+            <MessageSquare size={14} /> Conversation
+          </button>
           <button type="button" onClick={() => setPanel("context")}>
             Context <ArrowUpRight size={12} />
           </button>
@@ -1053,13 +1171,27 @@ export function WritingWorkspace({
             review={workspace.view === "review"}
             onFormat={(kind) => editorRef.current?.format(kind)}
             onHighlight={selectHighlight}
+            onDiscuss={() => {
+              setConversationDraft({
+                ...conversationDraft,
+                quote: document.text
+                  .slice(pendingSelection.start, pendingSelection.end)
+                  .slice(0, 2_000),
+              });
+              setSelection(null);
+              store.update((state) => ({ ...state, rightPanel: "conversation" }));
+            }}
             onDismiss={() => setSelection(null)}
           />
         )}
       </main>
 
       {workspace.rightPanel && (
-        <WritingPane side="right" visible={controlsVisible} notes={workspace.view === "review"}>
+        <WritingPane
+          side="right"
+          visible={controlsVisible}
+          notes={workspace.view === "review" && workspace.rightPanel !== "conversation"}
+        >
           <div className="whisk-inspector-heading">
             <div role="group" aria-label="Right pane">
               <button
@@ -1083,6 +1215,13 @@ export function WritingWorkspace({
               >
                 {workspace.view === "review" ? "Notes" : "Designer"}
               </button>
+              <button
+                type="button"
+                aria-pressed={workspace.rightPanel === "conversation"}
+                onClick={() => setPanel("conversation")}
+              >
+                Conversation
+              </button>
             </div>
             <Tool
               label="Close right pane"
@@ -1091,7 +1230,30 @@ export function WritingWorkspace({
               <X size={16} />
             </Tool>
           </div>
-          {workspace.rightPanel === "context" ? (
+          {workspace.rightPanel === "conversation" ? (
+            <WritingConversationPanel
+              key={document.id}
+              document={document}
+              project={contextProject?.name}
+              conversation={assistant.conversation}
+              draft={conversationDraft}
+              onDraft={setConversationDraft}
+              onApply={(id, actions, earlierDraft) =>
+                store.updateDocument(document.id, (item) =>
+                  applyWritingConversationActions(item, id, actions, earlierDraft),
+                )
+              }
+              onOpenTarget={(id, todo) => {
+                if (todo) {
+                  store.update((state) => ({ ...state, rightPanel: "todos" }));
+                  return;
+                }
+                setView("review");
+                openNote(id);
+              }}
+              onSettings={() => setAgentSettingsOpen(true)}
+            />
+          ) : workspace.rightPanel === "context" ? (
             <>
               <div className="whisk-panel-intro">
                 <span className="whisk-eyebrow">A SENSE OF DIRECTION</span>
@@ -1131,15 +1293,9 @@ export function WritingWorkspace({
                 }))
               }
               onToggle={(todo) =>
-                store.updateDocument(document.id, (current) => ({
-                  ...current,
-                  todos: current.todos.map((item) =>
-                    item.id === todo.id ? { ...item, done: !item.done } : item,
-                  ),
-                  annotations: current.annotations.map((item) =>
-                    item.id === todo.annotationId ? { ...item, resolved: !todo.done } : item,
-                  ),
-                }))
+                store.updateDocument(document.id, (current) =>
+                  setWritingTodoDone(current, todo.id, !todo.done),
+                )
               }
               onDelete={(todo) =>
                 store.updateDocument(document.id, (current) => ({
@@ -1304,6 +1460,11 @@ export function WritingWorkspace({
               {assistant.thread && (
                 <Link to="/$environmentId/$threadId" params={assistant.thread}>
                   Open assistant thread <ArrowUpRight size={12} />
+                </Link>
+              )}
+              {assistant.conversation?.thread && (
+                <Link to="/$environmentId/$threadId" params={assistant.conversation.thread}>
+                  Open conversation thread <ArrowUpRight size={12} />
                 </Link>
               )}
               <Link to="/agents">
@@ -1533,10 +1694,34 @@ export function WritingWorkspace({
         <WritingProjectDialog
           folders={folders}
           project={workspace.projects.find((project) => project.id === projectToAttach) ?? null}
+          keepSelection={projectToAttach === null || projectToAttach === standaloneProject?.id}
+          onOpened={(projectId) => {
+            if (documentToFile)
+              store.updateDocument(documentToFile, (item) => ({
+                ...item,
+                contextProjectId: projectId,
+              }));
+          }}
           onClose={() => {
             setProjectDialogOpen(false);
             setProjectToAttach(null);
+            setDocumentToFile(null);
           }}
+        />
+      )}
+      {revisionsOpen && (
+        <WritingRevisionHistory
+          key={document.id}
+          document={document}
+          onMark={(name) =>
+            store.updateDocument(document.id, (item) => markWritingRevision(item, name))
+          }
+          onRestore={(id) => {
+            store.updateDocument(document.id, (item) => restoreWritingRevision(item, id));
+            setSelection(null);
+            setRevisionsOpen(false);
+          }}
+          onClose={() => setRevisionsOpen(false)}
         />
       )}
     </div>

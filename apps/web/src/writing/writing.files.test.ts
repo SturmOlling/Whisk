@@ -3,8 +3,10 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { createWritingFiles, type WritingFileApi } from "./writing.files";
 import {
   createWritingStore,
+  markWritingRevision,
   newWritingAnnotation,
   saveWritingAnnotation,
+  restoreWritingRevision,
   type WritingDocument,
 } from "./writing.logic";
 
@@ -44,6 +46,65 @@ function fixture() {
     });
   return { store, files, storage, disk, api, folder, write, attach };
 }
+
+it("autosaves a standalone headline and round-trips named revisions without allocating a blank file", async () => {
+  const { store, files, storage, disk, api, folder } = fixture();
+  const ensure = vi.spyOn(api, "ensure");
+  const initial = store.getSnapshot().workspace;
+  const documentId = initial.activeDocumentId;
+  const projectId = initial.projects[0]!.id;
+  const stop = files.start();
+  try {
+    await files.openDefault(
+      folder.environmentId,
+      projectId,
+      async () => "/Users/writer/Documents/Whisk",
+    );
+    expect(ensure).toHaveBeenCalledWith(
+      folder.environmentId,
+      "/Users/writer/Documents/Whisk",
+      "Whisk",
+      true,
+    );
+    expect([...disk.keys()]).toEqual([".whisk/project.json"]);
+    store.updateDocument(documentId, (item) =>
+      markWritingRevision(
+        {
+          ...item,
+          title: "An essay about bread",
+          text: "The early draft.",
+          blocks: [{ kind: "quote", text: "The early draft." }],
+        },
+        "First draft",
+      ),
+    );
+    await vi.waitFor(() => expect(files.getSnapshot()[projectId]?.phase).toBe("saved"), {
+      timeout: 2_500,
+    });
+    const saved = store.getSnapshot().workspace.documents[0]!;
+    expect(saved.fileName).toMatch(/^An-essay-about-bread--.*\.md$/);
+    expect(disk.get(saved.fileName!)).toContain("> The early draft.");
+    expect([...disk.keys()].some((path) => path.startsWith(".whisk/revisions/"))).toBe(true);
+
+    store.updateDocument(documentId, (item) => ({
+      ...item,
+      title: "A new headline",
+      text: "Later.",
+    }));
+    await files.flush(projectId);
+    const reopened = createWritingStore(storage);
+    await createWritingFiles(reopened, api, storage).reload(projectId);
+    const edited = reopened.getSnapshot().workspace.documents[0]!;
+    const restored = restoreWritingRevision(edited, saved.revisions![0]!.id);
+    expect(edited.fileName).toBe(saved.fileName);
+    expect(restored.title).toBe("An essay about bread");
+    expect(restored.blocks).toEqual([{ kind: "quote", text: "The early draft." }]);
+    expect(restored.revisions?.at(-1)?.name).toBe("Before restoring First draft");
+    expect(restored.revisions?.at(-1)?.blocks[0]?.text).toBe("Later.");
+  } finally {
+    stop();
+  }
+});
 
 it("copies existing drafts to Markdown and metadata and restores them in another browser", async () => {
   const { store, files, storage, disk, api, folder, attach } = fixture();

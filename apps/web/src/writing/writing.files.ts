@@ -3,8 +3,11 @@ import { sha256 } from "@noble/hashes/sha2";
 import { randomUUID } from "../lib/utils";
 import {
   decodeWritingDocument,
+  decodeWritingRevision,
   documentMarkdown,
+  hasWritingContent,
   newWritingDocument,
+  writingHeadline,
   type WritingDocument,
   type WritingFolder,
   type WritingProject,
@@ -43,7 +46,7 @@ const decodeManifest = Schema.decodeSync(
           id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2_000)),
           fileName: FileName,
         }),
-      ).check(Schema.isMinLength(1)),
+      ),
     }),
   ),
 );
@@ -53,6 +56,7 @@ const decodeMetadata = Schema.decodeSync(
       version: Schema.Literal(1),
       document: Schema.Unknown,
       markdown: Schema.String,
+      revisionIds: Schema.optional(Schema.Array(Schema.String.check(Schema.isMaxLength(2_000)))),
     }),
   ),
 );
@@ -95,7 +99,13 @@ function digest(value: unknown) {
     .join("");
 }
 function projectDigest(project: WritingProject, documents: readonly WritingDocument[]) {
-  return digest({ project, documents });
+  return digest({
+    project,
+    documents: documents.filter((document) => shouldSave(project, document)),
+  });
+}
+function shouldSave(project: WritingProject, document: WritingDocument) {
+  return !project.standalone || hasWritingContent(document);
 }
 function bodyDigest(document: WritingDocument) {
   return digest([document.title, document.text, document.blocks]);
@@ -103,9 +113,12 @@ function bodyDigest(document: WritingDocument) {
 function metadataPath(id: string) {
   return `.whisk/documents/${encodeURIComponent(id)}.json`;
 }
+function revisionPath(documentId: string, revisionId: string) {
+  return `.whisk/revisions/${encodeURIComponent(documentId)}/${encodeURIComponent(revisionId)}.json`;
+}
 function fileNameFor(document: WritingDocument): string {
   const title =
-    (document.title || "Untitled")
+    writingHeadline(document)
       .normalize("NFKC")
       .replace(/[^\p{L}\p{N}_-]+/gu, "-")
       .slice(0, 60)
@@ -182,7 +195,7 @@ export function createWritingFiles(
         throw new Error(
           "This project has duplicate document identities. Its files were left untouched.",
         );
-      project = { id: manifest.id, name: manifest.name, folder };
+      project = { ...fallback, id: manifest.id, name: manifest.name, folder };
       for (const entry of manifest.documents) {
         const markdown = await read(entry.fileName);
         const metadata = await read(metadataPath(entry.id));
@@ -192,6 +205,18 @@ export function createWritingFiles(
           );
         const decoded = decodeMetadata(metadata);
         let document = decodeWritingDocument(JSON.stringify(decoded.document));
+        if (decoded.revisionIds) {
+          const revisions = [];
+          for (const id of decoded.revisionIds) {
+            const raw = await read(revisionPath(entry.id, id));
+            if (raw === null) throw new Error(`A revision for ${entry.fileName} is missing.`);
+            const revision = decodeWritingRevision(raw);
+            if (revision.id !== id)
+              throw new Error(`A revision for ${entry.fileName} has the wrong identity.`);
+            revisions.push(revision);
+          }
+          document = decodeWritingDocument(JSON.stringify({ ...document, revisions }));
+        }
         if (
           document.id !== entry.id ||
           document.projectId !== project.id ||
@@ -243,20 +268,27 @@ export function createWritingFiles(
       const folder = project.folder!;
       const key = folderKey(folder);
       const entry = (cache[key] ??= { saved: "", hashes: {} });
-      const allocated = snapshot.documents.map((document) => ({
-        ...document,
-        fileName: document.fileName ?? fileNameFor(document),
-      }));
+      const allocated = snapshot.documents
+        .filter((document) => shouldSave(project, document))
+        .map((document) => ({
+          ...document,
+          fileName: document.fileName ?? fileNameFor(document),
+        }));
       if (new Set(allocated.map((document) => document.fileName)).size !== allocated.length)
         throw new Error("Two documents would use the same file. Export a backup before retrying.");
-      quietUpdate((state) => ({
-        ...state,
-        documents: state.documents.map((document) =>
-          document.projectId === id && document.fileName === null
-            ? { ...document, fileName: allocated.find((item) => item.id === document.id)!.fileName }
-            : document,
-        ),
-      }));
+      const allocatedNames = new Map(allocated.map((document) => [document.id, document.fileName]));
+      if (
+        snapshot.documents.some((document) => !document.fileName && allocatedNames.has(document.id))
+      ) {
+        quietUpdate((state) => ({
+          ...state,
+          documents: state.documents.map((document) =>
+            document.projectId === id && !document.fileName && allocatedNames.has(document.id)
+              ? { ...document, fileName: allocatedNames.get(document.id)! }
+              : document,
+          ),
+        }));
+      }
       const digest = projectDigest(project, allocated);
       if (digest === entry.saved) {
         report(id, "saved", "Saved to folder");
@@ -266,6 +298,7 @@ export function createWritingFiles(
       const payloads: Array<{ path: string; contents: string }> = [];
       for (const document of allocated) {
         decodeWritingDocument(JSON.stringify(document));
+        const { revisions, ...metadata } = document;
         if (!markdowns.has(`${key}:${document.fileName}`)) {
           const rawMetadata = await api.read(folder, metadataPath(document.id));
           if (rawMetadata !== null) {
@@ -282,9 +315,22 @@ export function createWritingFiles(
           remembered?.body === bodyDigest(document) ? remembered.raw : documentMarkdown(document);
         payloads.push(
           { path: document.fileName!, contents: markdown },
+          ...(revisions ?? []).map((revision) => ({
+            path: revisionPath(document.id, revision.id),
+            contents: JSON.stringify(revision),
+          })),
           {
             path: metadataPath(document.id),
-            contents: JSON.stringify({ version: 1, document, markdown }, null, 2),
+            contents: JSON.stringify(
+              {
+                version: 1,
+                document: metadata,
+                markdown,
+                ...(revisions ? { revisionIds: revisions.map((revision) => revision.id) } : {}),
+              },
+              null,
+              2,
+            ),
           },
         );
       }
@@ -465,7 +511,7 @@ export function createWritingFiles(
     report(id, "loading", "Reading folder…");
     try {
       const loaded = await readProject(folder, snapshot.project);
-      if (!loaded.documents.length)
+      if (!loaded.documents.length && !loaded.existing && !snapshot.project.standalone)
         throw new Error("No document files were found. Your draft is preserved.");
       const latest = snapshotProject(id)!;
       if (
@@ -478,7 +524,14 @@ export function createWritingFiles(
         saved: projectDigest(loaded.project, loaded.documents),
         hashes: loaded.hashes,
       };
-      install(loaded.project, loaded.documents, id);
+      const drafts = latest.documents.filter((document) => !shouldSave(latest.project, document));
+      const documents = [...loaded.documents, ...drafts];
+      if (
+        !documents.length &&
+        store.getSnapshot().workspace.documents.every((document) => document.projectId === id)
+      )
+        documents.push(newWritingDocument(loaded.project.id));
+      install(loaded.project, documents, id);
       saveCache();
       report(loaded.project.id, "saved", "Saved to folder");
     } catch (error) {
@@ -492,7 +545,7 @@ export function createWritingFiles(
     }
   };
 
-  return {
+  const files = {
     getSnapshot: () => statuses,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -500,6 +553,29 @@ export function createWritingFiles(
     },
     flush,
     reload,
+    async openDefault(
+      environmentId: WritingFolder["environmentId"],
+      id: string,
+      resolvePath: () => Promise<string>,
+    ) {
+      try {
+        await files.open({
+          environmentId,
+          path: await resolvePath(),
+          name: "Whisk",
+          create: true,
+          existingProjectId: id,
+          standalone: true,
+          keepSelection: true,
+        });
+      } catch (error) {
+        report(
+          id,
+          "error",
+          error instanceof Error ? error.message : "Could not open Documents/Whisk.",
+        );
+      }
+    },
     start() {
       active = true;
       unsubscribe = store.subscribe(schedule);
@@ -524,6 +600,8 @@ export function createWritingFiles(
       name: string;
       create: boolean;
       existingProjectId?: string;
+      standalone?: boolean;
+      keepSelection?: boolean;
     }) {
       const folder = await api.ensure(input.environmentId, input.path, input.name, input.create);
       const previous = input.existingProjectId ? snapshotProject(input.existingProjectId) : null;
@@ -531,6 +609,7 @@ export function createWritingFiles(
         id: previous?.project.id ?? randomUUID(),
         name: input.name,
         folder,
+        ...(input.standalone ? { standalone: true } : {}),
       });
       const alreadyOpen = store
         .getSnapshot()
@@ -542,9 +621,10 @@ export function createWritingFiles(
           throw new Error(
             "This folder is already open as another project. Choose another folder for these drafts.",
           );
-        const first = snapshotProject(alreadyOpen.id)!.documents[0]!;
-        store.update((state) => ({ ...state, activeDocumentId: first.id }));
-        return;
+        const first = snapshotProject(alreadyOpen.id)!.documents[0];
+        if (first && !input.keepSelection)
+          store.update((state) => ({ ...state, activeDocumentId: first.id }));
+        return alreadyOpen.id;
       }
       const documents = [...loaded.documents];
       if (previous)
@@ -562,18 +642,22 @@ export function createWritingFiles(
             fileName: null,
           });
         }
-      if (!documents.length) documents.push(newWritingDocument(loaded.project.id));
+      if (!documents.length && !input.keepSelection)
+        documents.push(newWritingDocument(loaded.project.id));
       cache[folderKey(folder)] = {
         saved: loaded.existing ? projectDigest(loaded.project, loaded.documents) : "",
         hashes: loaded.hashes,
       };
       saveCache();
       install(loaded.project, documents, previous?.project.id);
-      store.update((state) => ({ ...state, activeDocumentId: documents[0]!.id }));
+      if (!input.keepSelection)
+        store.update((state) => ({ ...state, activeDocumentId: documents[0]!.id }));
       await flush(loaded.project.id);
       if (statuses[loaded.project.id]?.phase === "error")
         throw new Error(statuses[loaded.project.id]!.message);
+      return loaded.project.id;
     },
   };
+  return files;
 }
 export type WritingFiles = ReturnType<typeof createWritingFiles>;

@@ -11,6 +11,7 @@ export function WritingSelectionToolbar({
   review,
   onFormat,
   onHighlight,
+  onDiscuss,
   onDismiss,
 }: {
   selection: WritingSelection;
@@ -22,6 +23,7 @@ export function WritingSelectionToolbar({
     quick?: boolean,
   ) => void;
   onDismiss: () => void;
+  onDiscuss: () => void;
 }) {
   if (!selection.anchor) return null;
   return (
@@ -71,6 +73,9 @@ export function WritingSelectionToolbar({
                 </button>
                 <button type="button" onClick={() => onHighlight("comment", "agent")}>
                   <Bot size={14} /> Ask agent
+                </button>
+                <button type="button" onClick={onDiscuss}>
+                  Discuss selection
                 </button>
               </>
             ) : (

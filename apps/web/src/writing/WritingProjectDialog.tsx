@@ -9,10 +9,14 @@ import type { WritingFolderActions } from "./useWritingFiles";
 export function WritingProjectDialog({
   folders,
   project,
+  keepSelection,
+  onOpened,
   onClose,
 }: {
   folders?: WritingFolderActions | undefined;
   project: WritingProject | null;
+  keepSelection: boolean;
+  onOpened: (projectId: string) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(project?.name ?? "");
@@ -82,13 +86,16 @@ export function WritingProjectDialog({
               setBusy(true);
               setError(null);
               try {
-                await folders.files.open({
+                const projectId = await folders.files.open({
                   environmentId,
                   name: name.trim(),
                   path: create ? `${path.replace(/[/\\]+$/, "")}/${childName}` : path.trim(),
                   create,
+                  keepSelection,
                   ...(project ? { existingProjectId: project.id } : {}),
+                  ...(project?.standalone ? { standalone: true } : {}),
                 });
+                onOpened(projectId);
                 onClose();
               } catch (cause) {
                 setError(
