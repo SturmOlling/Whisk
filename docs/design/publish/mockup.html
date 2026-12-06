@@ -1,0 +1,481 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Whisk Publish</title>
+<style>
+:root{--wb:#e5e8e2;--wm:#737d72;--wg:#486556;--ink:#1f2420;--li-bg:#f4f2ee;--li-ink:rgba(0,0,0,.9);--li-mute:rgba(0,0,0,.6);--li-blue:#0a66c2;--amber:#b7791f;--sk:#e9e7e3}
+*{box-sizing:border-box}
+body{margin:0}
+.app{font-family:"Inter",system-ui,-apple-system,sans-serif;color:var(--ink);background:#fff;border:1px solid var(--wb);border-radius:var(--radius,10px);overflow:hidden;font-size:13px;height:900px;display:flex;flex-direction:column;min-width:1100px}
+.bar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--wb);background:#fbfcfa;flex:none}
+.bar .doc{font-family:Georgia,serif;font-size:14px}
+.views{margin-left:auto;display:flex;background:#eef1ec;border-radius:8px;padding:2px}
+.views span{padding:4px 10px;border-radius:6px;color:var(--wm)}
+.views span.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.dest{display:flex;align-items:center;gap:6px;border:1px solid var(--wb);border-radius:8px;padding:4px 8px;background:#fff;cursor:pointer}
+.dest b{color:var(--li-blue)}
+.main{display:grid;grid-template-columns:1fr 420px;flex:1;min-height:0}
+.app.focus .main{grid-template-columns:1fr 0}
+.app.focus .panel{display:none}
+/* stage */
+.stage{background:#e9ebe7;display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--wb)}
+.stagebar{display:flex;align-items:center;gap:8px;padding:8px 12px;flex:none}
+.seg{display:flex;gap:2px;background:#fff;border:1px solid var(--wb);border-radius:8px;padding:2px}
+.seg button{border:0;background:none;padding:4px 12px;border-radius:6px;font:inherit;color:var(--wm);cursor:pointer}
+.seg button.on{background:var(--wg);color:#fff}
+.stagebar .hint{color:var(--wm);font-size:12px}
+.stagebar .sp{flex:1}
+.ghost{border:1px solid var(--wb);background:#fff;border-radius:7px;padding:4px 10px;font:inherit;cursor:pointer;color:var(--ink)}
+.viewport{flex:1;min-height:0;overflow:auto;display:flex;justify-content:center;align-items:flex-start;padding:4px 16px 16px}
+.view{display:none}.view.on{display:block}
+/* phone */
+.phone{width:393px;height:852px;border:10px solid #1d1d1f;border-radius:52px;overflow:hidden;background:#fff;display:flex;flex-direction:column}
+.ph-status{height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 26px;font:600 14px -apple-system,system-ui;flex:none}
+.ph-top{display:flex;align-items:center;gap:8px;padding:4px 12px 8px;border-bottom:1px solid #e8e8e8;flex:none}
+.ph-search{flex:1;background:#edf3f8;border-radius:4px;padding:6px 10px;color:var(--li-mute);font:14px -apple-system,system-ui}
+.ph-feed{flex:1;overflow:auto;background:var(--li-bg);padding-top:8px}
+.ph-nav{display:flex;justify-content:space-around;border-top:1px solid #e8e8e8;padding:6px 0 18px;flex:none;font:10px -apple-system,system-ui;color:var(--li-mute)}
+.ph-nav span{display:flex;flex-direction:column;align-items:center;gap:2px}.ph-nav b{font-size:18px;font-weight:400}
+.ph-nav .on{color:#000}
+/* laptop */
+.laptop .screen{border:12px solid #1d1d1f;border-bottom-width:16px;border-radius:14px 14px 0 0;background:var(--li-bg);overflow:auto}
+.laptop .base{height:12px;background:linear-gradient(#d4d4d7,#b9b9bd);border-radius:0 0 14px 14px;margin:0 -40px;position:relative}
+.laptop .base::after{content:"";position:absolute;left:50%;top:0;width:110px;height:5px;margin-left:-55px;background:#a5a5a9;border-radius:0 0 6px 6px}
+.lipage{width:1180px}
+.linav{background:#fff;border-bottom:1px solid #e0dfdc;height:52px;display:flex;align-items:center;padding:0 26px;gap:8px;position:sticky;top:0;z-index:2}
+.logo{width:34px;height:34px;background:var(--li-blue);border-radius:4px;color:#fff;font:700 22px/34px -apple-system,system-ui;text-align:center}
+.lisearch{width:280px;background:#edf3f8;border-radius:4px;padding:8px 12px;color:var(--li-mute);font:14px -apple-system,system-ui}
+.linav .items{margin-left:auto;display:flex;gap:2px;font:12px -apple-system,system-ui;color:var(--li-mute)}
+.linav .items span{width:80px;display:flex;flex-direction:column;align-items:center;gap:1px;padding-top:2px}
+.linav .items b{font-size:20px;font-weight:400;line-height:24px}
+.linav .items .on{color:#000;box-shadow:inset 0 -2px #000;padding-bottom:4px}
+.cols{display:grid;grid-template-columns:225px 555px 300px;gap:24px;justify-content:center;padding:24px 0 40px;align-items:start}
+.box{background:#fff;border:1px solid #e0dfdc;border-radius:8px;overflow:hidden;font-family:-apple-system,system-ui,sans-serif;color:var(--li-ink)}
+.prof .cover{height:56px;background:linear-gradient(120deg,#6a8f4e,#a9c28a)}
+.prof .pav{width:72px;height:72px;border-radius:50%;border:2px solid #fff;margin:-36px 0 0 16px;background:linear-gradient(135deg,#9c4a31,#d8a54a)}
+.prof .in{padding:8px 16px 16px}.prof b{font-size:16px}.prof p{margin:4px 0 0;font-size:12px;line-height:16px;color:var(--li-ink)}.prof small{display:block;font-size:12px;color:var(--li-mute);margin-top:4px}
+.stat{display:flex;justify-content:space-between;padding:10px 16px;font-size:12px;color:var(--li-mute)}.stat b{color:var(--li-blue)}
+.startpost{padding:12px 16px}.startpost .r{display:flex;gap:8px;align-items:center}
+.startpost .pill{flex:1;border:1px solid #8c8c8c;border-radius:35px;padding:12px 16px;font-weight:600;color:var(--li-mute);font-size:14px}
+.startpost .opts{display:flex;justify-content:space-around;margin-top:8px;font-size:14px;color:var(--li-mute);font-weight:600}
+.sortline{display:flex;align-items:center;gap:8px;margin:8px 0;font:12px -apple-system,system-ui;color:var(--li-mute)}.sortline hr{flex:1;border:0;border-top:1px solid #cfcfcf}
+.skel{padding:12px 16px}.skel i{display:block;height:9px;border-radius:5px;background:var(--sk);margin:8px 0}
+.skhead{display:flex;gap:8px;align-items:center}.skhead .c{width:48px;height:48px;border-radius:50%;background:var(--sk);flex:none}
+.rec{padding:12px 16px}.rec h3{margin:0 0 10px;font-size:16px}
+.recrow{display:flex;gap:8px;align-items:center;margin:10px 0}.recrow .c{width:48px;height:48px;border-radius:50%;background:var(--sk);flex:none}
+.recrow .f{border:1px solid #666;border-radius:16px;padding:3px 12px;font-size:13px;font-weight:600;color:var(--li-mute);margin-top:4px;display:inline-block}
+/* post card */
+.li{font-family:-apple-system,system-ui,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;color:var(--li-ink)}
+.card{background:#fff}
+#slotLap .card,.pure .card{border:1px solid #e0dfdc;border-radius:8px;overflow:hidden}
+#slotPhone .card{border-top:1px solid #e0dfdc;border-bottom:1px solid #e0dfdc}
+.head{display:flex;gap:8px;padding:12px 16px 0;position:relative}
+.av{width:48px;height:48px;border-radius:50%;background:linear-gradient(135deg,#9c4a31,#d8a54a);flex:none}
+.av.s{width:32px;height:32px}
+.who b{font-size:14px;display:block}.who b small{font-weight:400;color:var(--li-mute)}.who span{font-size:12px;color:var(--li-mute);display:block;line-height:16px}
+.head .dots{position:absolute;right:16px;top:12px;color:var(--li-mute);font-weight:700}
+.textwrap{position:relative}
+.text{padding:8px 16px 4px;font-size:14px;line-height:20px;white-space:pre-wrap;outline:none}
+.text:focus{box-shadow:inset 0 0 0 2px rgba(72,101,86,.35)}
+.fold{position:absolute;left:0;right:0;top:0;border-top:1.5px dashed var(--wg);pointer-events:none}
+.fold span{position:absolute;right:10px;top:-10px;background:var(--wg);color:#fff;font:600 10px Inter,system-ui;padding:2px 7px;border-radius:10px}
+.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;padding-bottom:0}
+.more{display:block;text-align:right;padding:0 16px 6px;color:var(--li-mute);font-size:14px;cursor:pointer;margin-top:-20px;position:relative}
+.more span{background:#fff;padding-left:4px}
+.media{margin-top:8px;aspect-ratio:4/5;background:#f5f0e8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:ui-monospace,Menlo,monospace;color:#23231e;white-space:pre}
+.media .art{font-size:9px;line-height:9px}
+.media .big{font-size:34px;line-height:36px;color:#9c4a31;font-weight:700}
+.media .tag{font-size:11px;color:#805817;letter-spacing:.06em}
+.counts{display:flex;justify-content:space-between;padding:8px 0;font-size:12px;color:var(--li-mute);border-bottom:1px solid #ebebeb;margin:0 16px}
+.acts{display:flex;justify-content:space-around;padding:4px 8px 6px;font-size:13px;font-weight:600;color:var(--li-mute)}
+.cmts{padding:4px 16px 14px}
+.addc{display:flex;gap:8px;align-items:center;margin-bottom:8px}.addc div{flex:1;border:1px solid #b6b6b6;border-radius:20px;padding:7px 12px;color:var(--li-mute);font-size:13px}
+.sortc{font-size:12px;color:var(--li-mute);font-weight:600;margin:4px 0 8px}
+.cmt{display:flex;gap:6px}
+.bub{background:#f2f2f2;border-radius:0 8px 8px 8px;padding:8px 10px;flex:1;min-width:0}
+.bub .n{font-size:13px;font-weight:600}.bub .n em{font-style:normal;font-weight:400;font-size:11px;background:#5f5f5f;color:#fff;border-radius:3px;padding:0 4px;margin-left:4px}
+.bub .pin{font-size:11px;color:var(--li-mute);margin-bottom:2px}
+.bub .t{font-size:13px;line-height:18px;white-space:pre-wrap;margin-top:4px;outline:none}
+.bub a{color:var(--li-blue);font-weight:600;text-decoration:none}
+.wrapwarn{background:rgba(183,121,31,.16);box-shadow:-3px 0 var(--amber)}
+.hl{background:rgba(72,101,86,.18);box-shadow:0 0 0 2px rgba(72,101,86,.18);border-radius:2px}
+.pure{width:555px;padding-top:12px}
+.pure .note{font-size:12px;color:var(--wm);text-align:center;margin-bottom:10px}
+/* panel */
+.panel{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabs{display:flex;border-bottom:1px solid var(--wb);padding:0 6px;flex:none}
+.tabs button{border:0;background:none;font:inherit;padding:11px 10px;color:var(--wm);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+.tabs button.on{color:var(--ink);border-color:var(--wg);font-weight:600}
+.pane{display:none;padding:12px 16px 18px;overflow:auto;flex:1;min-height:0}.pane.on{display:block}
+.pane.chat.on{display:flex;flex-direction:column;padding:0}
+h4{margin:16px 0 6px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--wm);font-weight:600}
+h4:first-child{margin-top:0}
+.btn{border:1px solid var(--wb);background:#fff;border-radius:7px;padding:5px 9px;font:inherit;cursor:pointer;color:var(--ink)}
+.btn.p{background:var(--wg);color:#fff;border-color:var(--wg)}
+.btn.sm{padding:3px 8px;font-size:12px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+/* editor */
+.sees{padding:10px 16px;border-bottom:1px solid var(--wb);background:#fbfcfa}
+.sees .l{font-size:11px;color:var(--wm);margin-bottom:5px}
+.chips{display:flex;gap:4px;flex-wrap:wrap}
+.chip{font-size:11px;border:1px solid var(--wb);border-radius:20px;padding:2px 8px;color:var(--wm);background:#fff}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.msgs{flex:1;overflow:auto;padding:12px 16px;display:flex;flex-direction:column;gap:12px}
+.me{align-self:flex-end;background:#eef1ec;border-radius:12px 12px 2px 12px;padding:8px 11px;max-width:85%}
+.ed{line-height:1.5}
+.ed p{margin:0 0 6px}
+.sug{border:1px solid var(--wb);border-radius:10px;padding:9px 10px;margin:6px 0;background:#fff}
+.sug .w{font-size:11px;color:var(--wm);margin-bottom:5px}
+.sug .d{font:13px/1.5 -apple-system,system-ui;white-space:pre-wrap}
+del{background:#fbe3dc;color:#8a3a26;text-decoration:line-through}
+ins{background:#dfeee4;color:#1f5133;text-decoration:none}
+.sug .row{margin-top:7px}
+.composer{border-top:1px solid var(--wb);padding:10px 12px;flex:none}
+.composer .box2{border:1px solid var(--wb);border-radius:10px;padding:8px 10px;color:var(--wm);min-height:56px}
+.composer .row{margin-top:6px;justify-content:space-between;color:var(--wm);font-size:12px}
+/* formats */
+.search{width:100%;border:1px solid var(--wb);border-radius:8px;padding:6px 9px;font:inherit;margin-bottom:6px}
+.flist{display:flex;flex-direction:column;gap:5px}
+.fmt{border:1px solid var(--wb);border-radius:9px;padding:8px 10px;cursor:pointer;background:#fff}
+.fmt .t{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.fmt b{font-size:13px}.fmt .m{font-size:11px;color:var(--wm)}
+.fmt .ex{display:none;margin-top:10px;border-top:1px solid var(--wb);padding-top:8px;cursor:default}
+.fmt.on{border-color:var(--wg);box-shadow:0 0 0 1px var(--wg)}
+.fmt.on .ex{display:block}
+.prog{font-family:-apple-system,system-ui;letter-spacing:1px;color:var(--wg)}
+.faces{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
+.face{border:1px solid var(--wb);border-radius:7px;padding:5px 2px;text-align:center;cursor:pointer;background:#fff}
+.face b{display:block;font-family:-apple-system,system-ui,sans-serif;font-size:13px;font-weight:500}
+.face span{font-size:9px;color:var(--wm)}
+.face.on{border-color:var(--wg);box-shadow:0 0 0 1px var(--wg)}
+.slots{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.slots li{border:1px solid var(--wb);border-radius:8px;padding:6px 9px;display:grid;grid-template-columns:14px 1fr auto;gap:2px 8px;align-items:start}
+.slots .h{color:#b5bcb3;cursor:grab;grid-row:span 2}
+.slots .k{font-weight:600}.slots .m{color:var(--wm);font-size:11px}
+.slots code{grid-column:2/4;font-family:ui-monospace,Menlo,monospace;font-size:11px;background:#f4f6f3;border-radius:5px;padding:4px 6px;white-space:pre-wrap;word-break:break-word}
+.var{color:var(--wg);font-weight:700}
+.grp{font-size:11px;color:var(--wm);margin:10px 0 4px}
+/* signs */
+.signs{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.sign{border:1px solid var(--wb);border-radius:7px;height:34px;display:flex;align-items:center;justify-content:center;font-family:-apple-system,system-ui,sans-serif;font-size:14px;position:relative;cursor:pointer;background:#fff;white-space:nowrap}
+.sign.mono::after{content:"";position:absolute;top:3px;right:3px;width:5px;height:5px;border-radius:50%;background:var(--amber)}
+.wide{grid-column:span 2;font-size:12px}
+.legend{font-size:11px;color:var(--wm);margin-top:8px;display:flex;gap:6px;align-items:center}
+.legend i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--amber);flex:none}
+.mine{display:flex;flex-direction:column;gap:5px}
+.mine div{border:1px solid var(--wb);border-radius:8px;padding:6px 8px;font-family:-apple-system,system-ui,sans-serif;font-size:12px;white-space:pre-wrap;background:#fff}
+.mine small{display:block;color:var(--wm);font-family:Inter,system-ui;font-size:10px;margin-bottom:2px}
+textarea{width:100%;border:1px solid var(--wb);border-radius:8px;padding:8px;font:12px/1.55 Inter,system-ui;min-height:420px;resize:vertical}
+.checks{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:6px}
+.checks li{display:flex;gap:7px;line-height:1.35}
+.ok{color:var(--wg)}.warn{color:var(--amber)}
+.ship{display:flex;flex-direction:column;gap:6px}
+.ship .btn{text-align:left;padding:8px 10px}
+.drop{border:1.5px dashed #c9d0c6;border-radius:10px;padding:16px;text-align:center;color:var(--wm)}
+.thumbs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
+.thumbs div{aspect-ratio:4/5;background:#f5f0e8;border-radius:6px;font:9px ui-monospace,monospace;display:flex;align-items:center;justify-content:center;color:#805817;border:1px solid var(--wb)}
+.thumbs div.on{box-shadow:0 0 0 2px var(--wg)}
+/* closed */
+.closed{display:none;padding:18px 16px}
+.app.closedmode .tabs,.app.closedmode .pane{display:none!important}
+.app.closedmode .closed{display:block}
+.app.closedmode .viewport,.app.closedmode .stagebar{opacity:.25;filter:grayscale(1);pointer-events:none}
+.destcards{display:grid;gap:8px}
+.destcards button{display:flex;gap:10px;align-items:center;text-align:left;border:1px solid var(--wb);border-radius:10px;background:#fff;padding:10px 12px;font:inherit;cursor:pointer}
+.destcards .ic{width:30px;height:30px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;flex:none}
+.destcards small{display:block;color:var(--wm);font-size:11px}
+.destcards button[disabled]{opacity:.5;cursor:default}
+</style></head><body>
+<div class="app" id="app">
+  <div class="bar">
+    <span class="doc">Bliv forfremmet – dag 2</span>
+    <span class="dest" id="destBtn" title="Change destination">Publish to <b>LinkedIn post</b> ▾</span>
+    <div class="views"><span>Letters</span><span class="on">Publish</span><span>Review</span></div>
+  </div>
+  <div class="main">
+    <section class="stage">
+      <div class="stagebar">
+        <div class="seg" id="seg"><button data-v="phone">Phone</button><button class="on" data-v="lap">Laptop</button><button data-v="pure">Pure</button></div>
+        <span class="hint" id="hint">Edit the post and comment directly. The dashed line is where “…more” cuts.</span>
+        <span class="sp"></span>
+        <button class="ghost" id="focusBtn">⤢ Focus</button>
+      </div>
+      <div class="viewport" id="viewport">
+
+        <!-- PHONE -->
+        <div class="view" id="v-phone"><div class="phone" id="phone">
+          <div class="ph-status"><span>9:41</span><span>▂▄▆ ◔</span></div>
+          <div class="ph-top li"><div class="av s"></div><div class="ph-search">🔍 Search</div><span style="font-size:20px">💬</span></div>
+          <div class="ph-feed li" id="slotPhone"></div>
+          <div class="ph-nav li"><span class="on"><b>⌂</b>Home</span><span><b>👥</b>My Network</span><span><b>⊕</b>Post</span><span><b>🔔</b>Notifications</span><span><b>💼</b>Jobs</span></div>
+        </div></div>
+
+        <!-- LAPTOP -->
+        <div class="view on" id="v-lap"><div class="laptop">
+          <div class="screen" id="screen"><div class="lipage li" id="lipage">
+            <div class="linav"><div class="logo">in</div><div class="lisearch">🔍 Search</div>
+              <div class="items"><span class="on"><b>⌂</b>Home</span><span><b>👥</b>My Network</span><span><b>💼</b>Jobs</span><span><b>💬</b>Messaging</span><span><b>🔔</b>Notifications</span><span><b>◯</b>Me ▾</span><span><b>⋮⋮</b>For Business ▾</span></div></div>
+            <div class="cols">
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <div class="box prof"><div class="cover"></div><div class="pav"></div><div class="in"><b>Tue Beck Saarie</b><p>AI Product Leader &amp; Builder | Engineering human creativity at scale</p><small>Copenhagen, Capital Region of Denmark</small></div></div>
+                <div class="box"><div class="stat" style="padding-top:12px">Profile viewers<b>94</b></div><div class="stat" style="padding-bottom:12px">Post impressions<b>3,119</b></div></div>
+              </div>
+              <div>
+                <div class="box startpost"><div class="r"><div class="av"></div><div class="pill">Start a post</div></div><div class="opts"><span>▶ Video</span><span>🖼 Photo</span><span>▤ Write article</span></div></div>
+                <div class="sortline"><hr>Select feed view: <b style="color:#000">Most relevant first</b> ▾</div>
+                <div id="slotLap"></div>
+                <div class="box skel" style="margin-top:8px"><div class="skhead"><div class="c"></div><div style="flex:1"><i style="width:40%"></i><i style="width:65%"></i></div></div><i style="width:96%;margin-top:14px"></i><i style="width:90%"></i><i style="width:55%"></i><div style="height:180px;background:var(--sk);border-radius:4px;margin-top:12px"></div></div>
+              </div>
+              <div class="box rec"><h3>Add to your feed</h3>
+                <div class="recrow"><div class="c"></div><div style="flex:1"><i style="display:block;height:9px;width:60%;background:var(--sk);border-radius:5px"></i><i style="display:block;height:8px;width:85%;background:var(--sk);border-radius:5px;margin-top:6px"></i><span class="f">+ Follow</span></div></div>
+                <div class="recrow"><div class="c"></div><div style="flex:1"><i style="display:block;height:9px;width:50%;background:var(--sk);border-radius:5px"></i><i style="display:block;height:8px;width:75%;background:var(--sk);border-radius:5px;margin-top:6px"></i><span class="f">+ Follow</span></div></div>
+                <div class="recrow"><div class="c"></div><div style="flex:1"><i style="display:block;height:9px;width:55%;background:var(--sk);border-radius:5px"></i><i style="display:block;height:8px;width:80%;background:var(--sk);border-radius:5px;margin-top:6px"></i><span class="f">+ Follow</span></div></div>
+              </div>
+            </div>
+          </div></div>
+          <div class="base"></div>
+        </div></div>
+
+        <!-- PURE -->
+        <div class="view" id="v-pure"><div class="pure li"><div class="note">Exactly as a reader sees it. Click “…more”.</div><div id="slotPure"></div></div></div>
+      </div>
+    </section>
+
+    <!-- THE POST CARD (moved between views) -->
+    <template id="cardTpl"></template>
+    <div id="cardHome" hidden>
+      <div class="card li" id="card">
+        <div class="head"><div class="av"></div><div class="who"><b>Tue Beck Saarie <small>· You</small></b><span>AI Product Leader &amp; Builder | Engineering human creativity at scale</span><span>now · 🌐</span></div><span class="dots">···</span></div>
+        <div class="textwrap"><div class="text" id="postText" contenteditable="true" spellcheck="false">▶ BLIV FORFREMMET · DAG 02 ▰▰▱▱▱▱▱▱▱▱ (o_O)
+44 % stoppede tidligt. Ingen har givet deres email.
+<span id="hookLine">Men næsten alle, der kom forbi Q1, spillede spillet til ende.</span>
+
+I denne serie prøver jeg at få succes med et spil på LinkedIn. Jeg ved ikke, om det kan lade sig gøre, men jeg tror, det bliver sjovt og lærerigt at prøve. Følg med, og foreslå gerne forbedringer i kommentarerne.
+
+I går lancerede jeg spillet Bliv forfremmet. De første har nu spillet det, og jeg kan begynde at kigge på tallene.</div><div class="fold"><span>“…more” cuts here</span></div></div>
+        <div class="media"><div class="art">████  █     ███ █   █
+█   █ █      █  █   █
+████  █      █  █   █
+█   █ █      █   █ █
+████  █████ ███   █</div><div class="big">0 emails</div><div class="tag">BLIV FORFREMMET · DAG 02</div></div>
+        <div class="counts"><span>👍💡 24</span><span>6 comments</span></div>
+        <div class="acts"><span>👍 Like</span><span>💬 Comment</span><span>🔁 Repost</span><span>➤ Send</span></div>
+        <div class="cmts">
+          <div class="addc"><div class="av s"></div><div>Add a comment…</div></div>
+          <div class="sortc">Most relevant ▾</div>
+          <div class="cmt"><div class="av s"></div><div class="bub">
+            <div class="pin">📌 Pinned</div>
+            <div class="n">Tue Beck Saarie<em>Author</em></div>
+            <div class="t" id="cmtText" contenteditable="true" spellcheck="false">┏━━ ▶ BLIV FORFREMMET ━━━━━
+┃
+┃ 🎮 SPIL DET
+┃ <a>mrbeck.dk/get-promoted/</a>
+┃ Gratis, i browseren, på dansk og engelsk
+┃
+┃ ◆ FOREDRAG · Når alle kan skabe
+<span class="wrapwarn" id="cmtLine">┃ Når organisationen ikke er bygget til, at alle kan skabe</span>
+┃ <a>mrbeck.dk/naar-alle-kan-skabe/</a>
+┃
+┃ ◆ LEDERKURSUS · Gå forrest med AI
+┃ Når dit team pludselig kan bygge selv
+┃ <a>mrbeck.dk/gaa-forrest-med-ai/</a>
+┃
+┗━━ BLIV FORFREMMET · DAG 02 ▰▰▱▱▱▱▱▱▱▱ (o_O)</div>
+          </div></div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="panel">
+      <div class="tabs" id="tabs">
+        <button class="on" data-t="editor">Editor</button><button data-t="formats">Formats</button><button data-t="signs">Signs</button><button data-t="images">Images</button><button data-t="style">Style</button><button data-t="ship">Ship</button>
+      </div>
+
+      <!-- EDITOR -->
+      <div class="pane chat on" id="editor">
+        <div class="sees"><div class="l">The editor sees</div>
+          <div class="chips"><span class="chip on">Post</span><span class="chip on">First comment</span><span class="chip on">Format · Bliv forfremmet</span><span class="chip on">Style</span><span class="chip on">Phone + laptop render</span><span class="chip on">Checks</span><span class="chip on">Dag 01 post</span><span class="chip">Game stats</span></div>
+        </div>
+        <div class="msgs">
+          <div class="me">Pudse af og tjek at det virker på mobil</div>
+          <div class="ed">
+            <p>Two problems on the phone, and one wording fix.</p>
+            <div class="sug" data-hl="hookLine"><div class="w">Hook · line 3 wraps on phone, so “ende.” falls under “…more”</div>
+              <div class="d">Men næsten alle, der kom forbi Q1, <del>spillede spillet til ende</del><ins>gennemførte</ins>.</div>
+              <div class="row"><button class="btn p sm">Apply</button><button class="btn sm show">Show in post</button><button class="btn sm">Dismiss</button></div></div>
+            <div class="sug" data-hl="cmtLine"><div class="w">First comment · line 8 is 57 characters, your style says max 31</div>
+              <div class="d"><del>┃ Når organisationen ikke er bygget til, at alle kan skabe</del>
+<ins>┃ Når organisationen ikke er
+┃ bygget til, at alle kan skabe</ins></div>
+              <div class="row"><button class="btn p sm">Apply</button><button class="btn sm show">Show in comment</button><button class="btn sm">Dismiss</button></div></div>
+            <p>The face fits: the numbers are mixed, so (o_O) is right for today.</p>
+          </div>
+          <div class="me">Lav dag 03 klar</div>
+          <div class="ed"><p>I can start dag 03 from the Bliv forfremmet format: bar to ▰▰▰, the first comment updated, and an empty hook for today’s numbers. Do you have the new numbers, or shall I read the game stats?</p>
+            <div class="row"><button class="btn sm">Start dag 03</button><button class="btn sm">Read game stats</button></div></div>
+        </div>
+        <div class="composer"><div class="box2">Ask the editor…</div><div class="row"><span>Opus 5.5 · suggestions only, you apply</span><button class="btn p sm">Send</button></div></div>
+      </div>
+
+      <!-- FORMATS -->
+      <div class="pane" id="formats">
+        <input class="search" placeholder="Search formats">
+        <div class="grp">Series</div>
+        <div class="flist">
+          <div class="fmt on"><div class="t"><b>Bliv forfremmet · dagbog</b><span class="m">post 2 of 10 · <span class="prog">▰▰▱▱▱▱▱▱▱▱</span></span></div>
+            <div class="ex">
+              <div class="row"><button class="btn p">+ Next post (dag 03)</button><button class="btn">Edit series</button></div>
+              <h4>Today's mood</h4>
+              <div class="faces"><div class="face"><b>(•‿•)</b><span>launch</span></div><div class="face on"><b>(o_O)</b><span>surprised</span></div><div class="face"><b>(^_^)</b><span>good</span></div><div class="face"><b>(×_×)</b><span>bad</span></div><div class="face"><b>(¬_¬)</b><span>thinking</span></div><div class="face"><b>+</b><span>add</span></div></div>
+              <h4>Slots in order</h4>
+              <ul class="slots">
+                <li><span class="h">⋮⋮</span><span class="k">First line</span><span class="m">template</span><code>▶ BLIV FORFREMMET · DAG <span class="var">{nn}</span> <span class="var">{bar}</span> <span class="var">{face}</span></code></li>
+                <li><span class="h">⋮⋮</span><span class="k">Hook</span><span class="m">2 lines · above fold</span><code>Today's numbers, in one breath.</code></li>
+                <li><span class="h">⋮⋮</span><span class="k">Body</span><span class="m">the draft</span></li>
+                <li><span class="h">⋮⋮</span><span class="k">Image</span><span class="m">GIF · 4:5</span><code>series image, day <span class="var">{nn}</span></code></li>
+                <li><span class="h">⋮⋮</span><span class="k">First comment</span><span class="m">template · pinned · max 31 chars</span><code>Links block · last line = <span class="var">{first line}</span></code></li>
+              </ul>
+              <div class="row" style="margin-top:6px"><button class="btn sm">+ Slot</button></div>
+            </div></div>
+          <div class="fmt"><div class="t"><b>Kursusforløb · uge for uge</b><span class="m">draft · 0 of 6</span></div></div>
+        </div>
+        <div class="grp">Single posts</div>
+        <div class="flist">
+          <div class="fmt"><div class="t"><b>Ét tal, ét spørgsmål</b><span class="m">used 3×</span></div></div>
+          <div class="fmt"><div class="t"><b>Foredrag på vej</b><span class="m">event · used 1×</span></div></div>
+          <div class="fmt"><div class="t"><b>Kunde-case</b><span class="m">story · never used</span></div></div>
+        </div>
+        <div class="row" style="margin-top:10px"><button class="btn">+ New format</button><button class="btn">Save this post as a format</button></div>
+      </div>
+
+      <!-- SIGNS -->
+      <div class="pane" id="signs">
+        <input class="search" placeholder="Search signs: bar, frame, face, arrow…">
+        <div class="chips" style="margin-bottom:6px"><span class="chip on">All</span><span class="chip">Mine</span><span class="chip">Faces</span><span class="chip">Bars</span><span class="chip">Frames</span><span class="chip">Lines</span><span class="chip">Markers</span><span class="chip">Letters</span></div>
+        <h4>Mine</h4>
+        <div class="mine">
+          <div><small>First line · Bliv forfremmet</small>▶ BLIV FORFREMMET · DAG {nn} {bar} {face}</div>
+          <div><small>Frame · left edge only</small>┏━━ ▶ TITLE ━━━━━
+┃ line
+┗━━ footer</div>
+        </div>
+        <h4>Faces</h4>
+        <div class="signs"><div class="sign">(•‿•)</div><div class="sign">(o_O)</div><div class="sign">(^_^)</div><div class="sign">(×_×)</div><div class="sign">(¬_¬)</div><div class="sign">(╯°□°)</div><div class="sign">(⌐■_■)</div><div class="sign wide">¯\_(ツ)_/¯</div><div class="sign wide">(ง •̀_•́)ง</div><div class="sign">ʕ•ᴥ•ʔ</div><div class="sign">(｡•́︿•̀｡)</div><div class="sign">✌(◕‿-)</div></div>
+        <h4>Bars &amp; meters</h4>
+        <div class="signs"><div class="sign wide">▰▰▰▱▱</div><div class="sign wide">■■■□□</div><div class="sign wide">●●●○○</div><div class="sign">█▓▒░</div><div class="sign wide">★★★☆☆</div><div class="sign wide">♥♥♡</div><div class="sign wide">[███░░]</div></div>
+        <h4>Frames · left edge only</h4>
+        <div class="signs"><div class="sign">┏</div><div class="sign">┃</div><div class="sign">┗</div><div class="sign">┣</div><div class="sign">╭</div><div class="sign">│</div><div class="sign">╰</div><div class="sign">├</div><div class="sign">└</div><div class="sign">▌</div><div class="sign">▍</div><div class="sign mono">┓</div><div class="sign mono">┛</div><div class="sign mono">┃‥┃</div></div>
+        <h4>Lines</h4>
+        <div class="signs"><div class="sign wide">━━━━━</div><div class="sign wide">─────</div><div class="sign wide">═════</div><div class="sign wide">┄┄┄┄┄</div><div class="sign wide">· · ·</div><div class="sign wide">✦ ✦ ✦</div></div>
+        <h4>Markers &amp; arrows</h4>
+        <div class="signs"><div class="sign">▶</div><div class="sign">▸</div><div class="sign">◆</div><div class="sign">◇</div><div class="sign">→</div><div class="sign">↳</div><div class="sign">✦</div><div class="sign">★</div><div class="sign">✓</div><div class="sign">✗</div><div class="sign">①</div><div class="sign">▲</div><div class="sign">▼</div><div class="sign">⟶</div></div>
+        <div class="legend"><i></i>Needs a monospace font. LinkedIn's text can't line these up, so they're for images.</div>
+      </div>
+
+      <!-- IMAGES -->
+      <div class="pane" id="images">
+        <h4>Series images · Bliv forfremmet</h4>
+        <div class="drop">Drop a GIF, PNG or MP4<br><small>4:5 · 1080×1350 fills the phone feed</small></div>
+        <div class="thumbs"><div>dag 01</div><div class="on">dag 02</div><div>+ dag 03</div><div style="opacity:.4"></div></div>
+        <h4>Frame template</h4>
+        <p style="color:var(--wm);margin:0">Logo · counter · today's number. The first frame has to work as a still.</p>
+      </div>
+
+      <!-- STYLE -->
+      <div class="pane" id="style">
+        <h4>House style · read by you and the editor</h4>
+        <textarea>FIRST LINE
+Always the series line: ▶ SERIES · DAG nn, bar, face. It must contain words, or LinkedIn cuts it.
+
+ABOVE THE FOLD
+Three lines. Lines 2–3 carry the hook: today's numbers. Each fits one phone line.
+
+SIGNS
+No right-hand borders. Frames only on the left edge.
+Max 31 characters per line in comment boxes (phone).
+One face per post. It matches the day's mood.
+Multi-line ASCII art only in images.
+
+VOICE
+Short sentences. Honest numbers, good and bad. End with a question to the reader.</textarea>
+      </div>
+
+      <!-- SHIP -->
+      <div class="pane" id="ship">
+        <h4>Checks</h4>
+        <ul class="checks">
+          <li><span class="warn">⚠</span>Hook line 3 wraps on phone: “ende.” is cut</li>
+          <li><span class="ok">✓</span>Hook is above the fold on laptop</li>
+          <li><span class="ok">✓</span>612 / 3,000 characters</li>
+          <li><span class="warn">⚠</span>Comment line 8 wraps on phone (57 chars, max 31)</li>
+          <li><span class="ok">✓</span>Blank lines protected for paste</li>
+        </ul>
+        <h4>Copy</h4>
+        <div class="ship"><button class="btn p">Copy post</button><button class="btn">Copy first comment</button></div>
+        <h4>Publish</h4>
+        <div class="ship"><button class="btn">Post + first comment to LinkedIn<br><small style="color:var(--wm)">Connect LinkedIn first</small></button></div>
+      </div>
+
+      <div class="closed">
+        <h4>Where is this going?</h4>
+        <div class="destcards">
+          <button id="pickLi"><span class="ic" style="background:#0a66c2">in</span><span>LinkedIn post<small>Feed preview, first comment, series</small></span></button>
+          <button><span class="ic" style="background:#486556">¶</span><span>Page<small>Designed reading view, PDF</small></span></button>
+          <button disabled><span class="ic" style="background:#9c4a31">✉</span><span>Newsletter<small>Later</small></span></button>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const app=$('#app'),card=$('#card'),vp=$('#viewport');
+let view='lap';
+function fit(){
+  // laptop: 16:10 screen sized to the stage, LinkedIn page scaled inside
+  const scr=$('#screen'),page=$('#lipage');
+  const w=Math.min(vp.clientWidth-90,(vp.clientHeight-40)*1.6,1400);
+  scr.style.width=w+'px';scr.style.height=Math.round(w/1.6)+'px';
+  page.style.zoom=Math.min(1,(w-24)/1180);
+  // phone: scale to the stage height
+  const ph=$('#phone');ph.style.zoom=Math.min(1,(vp.clientHeight-24)/852);
+  placeFold();
+}
+function placeFold(){
+  const wrap=card.querySelector('.textwrap'),t=card.querySelector('.text'),f=card.querySelector('.fold');
+  if(!wrap.isConnected||!wrap.offsetHeight)return;
+  const R=wrap.getBoundingClientRect(),k=wrap.offsetHeight/R.height,r=document.createRange(),bots=[];
+  const w=document.createTreeWalker(t,NodeFilter.SHOW_TEXT);let n;
+  while(n=w.nextNode()){r.selectNodeContents(n);for(const c of r.getClientRects()){const b=(c.bottom-R.top)*k;if(!bots.some(x=>Math.abs(x-b)<6))bots.push(b);}}
+  bots.sort((a,b)=>a-b);if(bots[2])f.style.top=Math.round(bots[2]+1)+'px';
+}
+function show(v){
+  view=v;$$('#seg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  $$('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));
+  $('#slotPure').innerHTML='';
+  if(v==='phone')$('#slotPhone').appendChild(card);
+  if(v==='lap')$('#slotLap').appendChild(card);
+  if(v==='pure'){
+    const c=card.cloneNode(true);c.removeAttribute('id');
+    c.querySelectorAll('[contenteditable]').forEach(e=>e.removeAttribute('contenteditable'));
+    c.querySelector('.fold').remove();c.querySelectorAll('.wrapwarn,.hl').forEach(e=>e.className='');
+    const t=c.querySelector('.text');t.classList.add('clamp');
+    const m=document.createElement('div');m.className='more';m.innerHTML='<span>more</span>';
+    m.onclick=()=>{t.classList.remove('clamp');m.remove();};t.after(m);
+    $('#slotPure').appendChild(c);
+  }
+  $('#hint').textContent=v==='pure'?'Read-only, collapsed like the feed.':'Edit the post and comment directly. The dashed line is where “…more” cuts.';
+  requestAnimationFrame(fit);
+}
+$$('#seg button').forEach(b=>b.onclick=()=>show(b.dataset.v));
+$$('#tabs button').forEach(b=>b.onclick=()=>{$$('#tabs button').forEach(x=>x.classList.toggle('on',x===b));$$('.pane').forEach(p=>p.classList.toggle('on',p.id===b.dataset.t));});
+$$('.fmt').forEach(f=>f.onclick=e=>{if(e.target.closest('.ex'))return;$$('.fmt').forEach(x=>x.classList.toggle('on',x===f));});
+$$('.face').forEach(f=>f.onclick=()=>{$$('.face').forEach(x=>x.classList.toggle('on',x===f));});
+$$('.sug .show').forEach(b=>b.onclick=()=>{const id=b.closest('.sug').dataset.hl;if(view==='pure')show('phone');$$('.hl').forEach(x=>x.classList.remove('hl'));const el=document.getElementById(id);el.classList.add('hl');el.scrollIntoView({block:'center',behavior:'smooth'});});
+$('#focusBtn').onclick=()=>{app.classList.toggle('focus');$('#focusBtn').textContent=app.classList.contains('focus')?'⤡ Panel':'⤢ Focus';requestAnimationFrame(fit);};
+$('#destBtn').onclick=()=>app.classList.toggle('closedmode');
+$('#pickLi').onclick=()=>app.classList.remove('closedmode');
+$('#postText').addEventListener('input',placeFold);
+addEventListener('resize',()=>{scaleApp();fit();});
+function scaleApp(){document.body.style.zoom=Math.min(1,innerWidth/1440);}
+scaleApp();show('lap');
+</script>
+</body></html>

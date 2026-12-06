@@ -1347,80 +1347,551 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.whisk-designed.whisk-linkedin {
-  background: #e9ebee;
-  padding: 18px clamp(12px, 3vw, 40px) 55px;
+/* Publish · LinkedIn. Values follow docs/design/publish/mockup.html. */
+.whisk-app {
+  --li-bg: #f4f2ee;
+  --li-ink: rgb(0 0 0 / 90%);
+  --li-mute: rgb(0 0 0 / 60%);
+  --li-blue: #0a66c2;
+  --li-amber: #b7791f;
+  --li-skeleton: #e9e7e3;
+  --li-font:
+    -apple-system, system-ui, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Fira Sans",
+    Ubuntu, Oxygen, "Oxygen Sans", Cantarell, "Droid Sans", "Apple Color Emoji", "Segoe UI Emoji",
+    "Segoe UI Symbol", "Lucida Grande", Helvetica, Arial, sans-serif;
 }
-.whisk-linkedin .whisk-page,
-.whisk-linkedin .whisk-preview-controls,
-.whisk-linkedin-outline {
-  max-width: 570px;
+.whisk-li-pass {
+  display: contents;
 }
-.whisk-linkedin .whisk-page {
-  min-height: 0;
-  padding: 17px clamp(14px, 3vw, 23px) 3px;
-  border: 1px solid #d5dadf;
-  border-radius: 12px;
-  color: #202b34;
-  box-shadow: 0 2px 6px #1728390d;
-}
-.whisk-linkedin .whisk-preview-controls {
-  gap: 8px 12px;
-  flex-wrap: wrap;
-  color: #4a5967;
-  margin-bottom: 12px;
-}
-.whisk-linkedin-byline {
+.whisk-canvas.whisk-linkedin {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  font:
-    14px/1.35 system-ui,
-    sans-serif;
-  margin-bottom: 15px;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  background: #e9ebe7;
 }
-.whisk-linkedin-avatar {
-  display: grid;
+/* Until a destination is chosen, the stage is only a hint of what is behind the choice. */
+.whisk-canvas[data-publish-closed]
+  :is(.whisk-preview-controls, .whisk-li-stagebar, .whisk-li-viewport, .whisk-preview-footnote),
+.whisk-canvas[data-publish-closed]:not(.whisk-linkedin) .whisk-page {
+  opacity: 0.25;
+  filter: grayscale(1);
+  pointer-events: none;
+}
+.whisk-li-stagebar {
+  display: flex;
   flex: none;
-  width: 40px;
-  height: 40px;
-  place-items: center;
-  border-radius: 100%;
-  background: #e7eef6;
-  color: #365976;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  min-width: 0;
 }
-.whisk-linkedin-byline span {
+.whisk-li-seg {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--whisk-border);
+  border-radius: 8px;
+  background: #fff;
+}
+.whisk-li-seg button {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--whisk-muted);
+}
+.whisk-li-seg button[aria-pressed="true"] {
+  background: var(--whisk-green);
+  color: #fff;
+}
+.whisk-li-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--whisk-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.whisk-li-ghost {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--whisk-border);
+  border-radius: 7px;
+  background: #fff;
+  color: #1f2420;
+}
+.whisk-li-viewport {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 4px 16px 16px;
+}
+.whisk-li-frame,
+.whisk-li-frame * {
+  box-sizing: border-box;
+}
+/* The device text uses LinkedIn's typography, not the writing preferences. */
+.whisk-li-frame {
+  flex: none;
+  color: var(--li-ink);
+  font: 400 14px/20px var(--li-font);
+  letter-spacing: normal;
+}
+/* Phone: 393×852 points inside a thin bezel, scaled to the stage height. */
+.whisk-li-phone {
+  display: flex;
+  flex-direction: column;
+  box-sizing: content-box !important;
+  width: 393px;
+  height: 852px;
+  overflow: hidden;
+  border: 10px solid #1d1d1f;
+  border-radius: 52px;
+  background: #fff;
+}
+.whisk-li-ph-status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 26px;
+  font-weight: 600;
+}
+.whisk-li-ph-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 8px;
+  border-bottom: 1px solid #e8e8e8;
+  color: var(--li-mute);
+}
+.whisk-li-ph-search,
+.whisk-li-search {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background: #edf3f8;
+  color: var(--li-mute);
+}
+.whisk-li-phone .whisk-li-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-top: 8px;
+  background: var(--li-bg);
+}
+.whisk-li-ph-nav {
+  display: flex;
+  flex: none;
+  justify-content: space-around;
+  padding: 6px 0 18px;
+  border-top: 1px solid #e8e8e8;
+  color: var(--li-mute);
+  font-size: 10px;
+  line-height: 14px;
+}
+.whisk-li-ph-nav span,
+.whisk-li-items span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.whisk-li-ph-nav [data-on],
+.whisk-li-items [data-on] {
+  color: #000;
+}
+/* Laptop: a 16:10 screen with LinkedIn's desktop page at 1180px, scaled to fit. */
+.whisk-li-laptop .whisk-li-scroll {
+  overflow: hidden auto;
+  border: 12px solid #1d1d1f;
+  border-bottom-width: 16px;
+  border-radius: 14px 14px 0 0;
+  background: var(--li-bg);
+  scrollbar-width: thin;
+}
+.whisk-li-laptop .whisk-li-page {
+  width: 1180px;
+}
+.whisk-li-base {
+  position: relative;
+  height: 12px;
+  margin: 0 -40px;
+  border-radius: 0 0 14px 14px;
+  background: linear-gradient(#d4d4d7, #b9b9bd);
+}
+.whisk-li-base::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 110px;
+  height: 5px;
+  margin-left: -55px;
+  border-radius: 0 0 6px 6px;
+  background: #a5a5a9;
+}
+.whisk-li-nav {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 4px;
-  color: #526170;
-  font-size: 11px;
+  gap: 8px;
+  height: 52px;
+  padding: 0 26px;
+  border-bottom: 1px solid #e0dfdc;
+  background: #fff;
 }
-.whisk-linkedin-brand {
-  color: #0a66c2;
+.whisk-li-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 4px;
+  background: var(--li-blue);
+  color: #fff;
+  font: 700 22px/34px var(--li-font);
+  text-align: center;
 }
-.whisk-linkedin-byline > .whisk-linkedin-brand {
+.whisk-li-search {
+  flex: none;
+  width: 280px;
+  padding: 8px 12px;
+}
+.whisk-li-items {
+  display: flex;
+  gap: 2px;
   margin-left: auto;
-  align-self: flex-start;
+  color: var(--li-mute);
+  font-size: 12px;
+  line-height: 16px;
 }
+.whisk-li-items span {
+  width: 80px;
+  padding-top: 2px;
+}
+.whisk-li-items [data-on] {
+  padding-bottom: 4px;
+  box-shadow: inset 0 -2px #000;
+}
+.whisk-li-laptop .whisk-li-cols {
+  display: grid;
+  grid-template-columns: 225px 555px 300px;
+  gap: 24px;
+  align-items: start;
+  justify-content: center;
+  padding: 24px 0 40px;
+}
+.whisk-li-box {
+  overflow: hidden;
+  border: 1px solid #e0dfdc;
+  border-radius: 8px;
+  background: #fff;
+}
+.whisk-li-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.whisk-li-cover {
+  height: 56px;
+  background: linear-gradient(120deg, #6a8f4e, #a9c28a);
+}
+.whisk-li-profile-avatar {
+  width: 72px;
+  height: 72px;
+  margin: -36px 0 0 16px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #9c4a31, #d8a54a);
+}
+.whisk-li-profile > div:last-child {
+  padding: 8px 16px 16px;
+}
+.whisk-li-profile b {
+  font-size: 16px;
+}
+.whisk-li-profile p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+.whisk-li-stats {
+  padding: 2px 0;
+}
+.whisk-li-stats div {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 16px;
+  color: var(--li-mute);
+  font-size: 12px;
+}
+.whisk-li-stats b {
+  color: var(--li-blue);
+}
+.whisk-li-start {
+  padding: 12px 16px;
+}
+.whisk-li-start > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.whisk-li-start > div:first-child > span:last-child {
+  flex: 1;
+  padding: 12px 16px;
+  border: 1px solid #8c8c8c;
+  border-radius: 35px;
+  color: var(--li-mute);
+  font-weight: 600;
+}
+.whisk-li-start-options {
+  display: flex;
+  justify-content: space-around;
+  margin-top: 8px;
+  color: var(--li-mute);
+  font-weight: 600;
+}
+.whisk-li-start-options span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.whisk-li-sortline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  color: var(--li-mute);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.whisk-li-sortline hr {
+  flex: 1;
+  border: 0;
+  border-top: 1px solid #cfcfcf;
+}
+.whisk-li-sortline b {
+  color: #000;
+}
+.whisk-li-skeleton {
+  margin-top: 8px;
+  padding: 12px 16px;
+}
+.whisk-li-skeleton i,
+.whisk-li-feed i {
+  display: block;
+  height: 9px;
+  margin: 8px 0;
+  border-radius: 5px;
+  background: var(--li-skeleton);
+}
+.whisk-li-skel-head,
+.whisk-li-feed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.whisk-li-skel-head > div,
+.whisk-li-feed-row > div {
+  flex: 1;
+}
+.whisk-li-skeleton .whisk-li-skel-circle,
+.whisk-li-feed .whisk-li-skel-circle {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  margin: 0;
+  border-radius: 50%;
+}
+.whisk-li-skel-media {
+  height: 180px;
+  margin-top: 12px;
+  border-radius: 4px;
+  background: var(--li-skeleton);
+}
+.whisk-li-feed {
+  padding: 12px 16px;
+}
+.whisk-li-feed h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+.whisk-li-feed-row {
+  margin: 10px 0;
+}
+.whisk-li-feed-row span {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 3px 12px;
+  border: 1px solid #666;
+  border-radius: 16px;
+  color: var(--li-mute);
+  font-size: 13px;
+  font-weight: 600;
+}
+/* Pure: the card alone, as wide as LinkedIn's feed. */
+.whisk-li-pure {
+  width: 555px;
+  max-width: 100%;
+  padding-top: 12px;
+}
+.whisk-li-pure-note {
+  margin: 0 0 10px;
+  color: var(--whisk-muted);
+  font:
+    12px/1.5 "Inter Variable",
+    Inter,
+    system-ui,
+    sans-serif;
+  text-align: center;
+}
+/* The post card, shared by all three. */
+.whisk-linkedin .whisk-li-card,
+.whisk-li-pure-card {
+  position: relative;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #e0dfdc;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--li-ink);
+  box-shadow: none;
+}
+.whisk-li-phone .whisk-li-card {
+  border-width: 1px 0;
+  border-radius: 0;
+}
+.whisk-li-card[hidden] {
+  display: none;
+}
+.whisk-li-head {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px 8px;
+}
+.whisk-li-avatar {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #9c4a31, #d8a54a);
+}
+.whisk-li-avatar[data-small] {
+  width: 32px;
+  height: 32px;
+}
+.whisk-li-who {
+  min-width: 0;
+  padding-right: 24px;
+}
+.whisk-li-who b {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+.whisk-li-who b small {
+  color: var(--li-mute);
+  font-size: 14px;
+  font-weight: 400;
+}
+.whisk-li-who span {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--li-mute);
+  font-size: 12px;
+  line-height: 16px;
+}
+.whisk-li-who span:not(:last-child) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.whisk-li-dots {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  color: var(--li-mute);
+  font-weight: 700;
+}
+/* Every part of the text sits on LinkedIn's 20px lines; a paragraph break is one blank line. */
 .whisk-linkedin .whisk-editor {
-  min-height: 48px;
-  font:
-    400 14px/1.5 system-ui,
-    sans-serif !important;
+  min-height: 20px;
+  padding: 0 16px;
+  font: 400 14px/20px var(--li-font) !important;
   letter-spacing: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
-.whisk-linkedin .whisk-title {
-  font:
-    650 16px/1.45 system-ui,
-    sans-serif !important;
+.whisk-app .whisk-linkedin .whisk-editor > * {
+  margin: 0;
+  padding: 0;
+}
+.whisk-app .whisk-linkedin .whisk-editor p {
+  min-height: 20px;
+}
+.whisk-app .whisk-linkedin .whisk-editor > * + *,
+.whisk-li-fields > * + * {
+  margin-top: 20px;
+}
+.whisk-app .whisk-linkedin [data-hide-title] .whisk-editor > .whisk-title + * {
+  margin-top: 0;
+}
+.whisk-linkedin .whisk-editor :is(h1, h2, h3) {
+  font: inherit !important;
   letter-spacing: normal;
-  margin-bottom: 12px;
   color: inherit;
+}
+.whisk-linkedin .whisk-editor :is(ul, ol) {
+  padding: 0;
+  list-style-position: inside;
+}
+.whisk-linkedin .whisk-editor ul {
+  list-style-type: "• ";
+}
+.whisk-linkedin .whisk-editor li > p {
+  display: inline;
+}
+.whisk-linkedin .whisk-editor blockquote {
+  border: 0;
+  color: inherit;
+  font-style: normal;
+}
+.whisk-linkedin .whisk-editor blockquote p::before {
+  content: "“";
+}
+.whisk-linkedin .whisk-editor blockquote p::after {
+  content: "”";
+}
+.whisk-linkedin .whisk-editor:focus-visible {
+  box-shadow: inset 0 0 0 2px rgb(72 101 86 / 35%);
 }
 .whisk-linkedin [data-hide-title] .whisk-editor > .whisk-title {
   display: none;
+}
+.whisk-li-fields {
+  padding: 0 16px;
+}
+.whisk-li-fields[data-position="before"] {
+  margin-bottom: 20px;
+}
+.whisk-li-fields[data-position="after"] {
+  margin-top: 20px;
 }
 .whisk-linkedin [data-whisk-linkedin-style] {
   font-weight: normal;
@@ -1450,70 +1921,191 @@
   font-weight: 700;
   text-shadow: 1px 0 #91a7bc;
 }
-.whisk-linkedin .whisk-linkedin-text {
-  margin-bottom: 12px;
+/* Lines edited in place: a transparent textarea over a mirror that shows and measures them. */
+.whisk-li-lines {
+  position: relative;
+  border-radius: 3px;
 }
-.whisk-linkedin-text {
-  margin: 0;
+.whisk-li-mirror,
+.whisk-li-lines textarea {
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
+  tab-size: 4;
+}
+.whisk-li-lines textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--li-ink);
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+}
+.whisk-li-lines textarea::placeholder {
+  color: var(--li-mute);
+}
+.whisk-li-lines textarea:focus-visible {
+  outline: none;
+}
+.whisk-li-lines:focus-within {
+  box-shadow: 0 0 0 2px rgb(72 101 86 / 35%);
+}
+.whisk-li-mirror [data-wraps] {
+  background: rgb(183 121 31 / 16%);
+  box-shadow: -3px 0 var(--li-amber);
+}
+.whisk-li-link {
+  color: var(--li-blue);
+  font-weight: 600;
+}
+.whisk-li-fold {
+  position: absolute;
+  inset: 0 0 auto;
+  border-top: 1.5px dashed var(--whisk-green);
+  pointer-events: none;
+}
+.whisk-li-fold[hidden] {
+  display: none;
+}
+.whisk-li-fold span {
+  position: absolute;
+  top: -10px;
+  right: 10px;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: var(--whisk-green);
+  color: #fff;
   font:
-    400 14px/1.5 system-ui,
+    600 10px/16px "Inter Variable",
+    Inter,
+    system-ui,
     sans-serif;
 }
-.whisk-linkedin-engagement {
+.whisk-li-pure-text {
+  position: relative;
+  padding: 0 16px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+/* Three of LinkedIn's 20px lines, then "…more" over the end of the third. */
+.whisk-li-pure-text [data-clamped] {
+  max-height: 60px;
+  overflow: hidden;
+}
+.whisk-li-more {
+  position: absolute;
+  right: 16px;
+  bottom: 0;
+  padding: 0 0 0 24px;
+  border: 0;
+  background: linear-gradient(to right, transparent, #fff 20px);
+  color: var(--li-mute);
+  font: inherit;
+}
+.whisk-li-more:hover {
+  color: var(--li-blue);
+  text-decoration: underline;
+}
+.whisk-li-footer {
+  padding-top: 4px;
+}
+.whisk-li-counts {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-around;
-  gap: 8px;
-  border-top: 1px solid #e4e8eb;
-  margin-top: 12px;
-  padding: 11px 0;
-  color: #526170;
-  font:
-    500 11px/1.4 system-ui,
-    sans-serif;
+  justify-content: space-between;
+  margin: 8px 16px 0;
+  padding: 8px 0;
+  border-bottom: 1px solid #ebebeb;
+  color: var(--li-mute);
+  font-size: 12px;
+  line-height: 16px;
 }
-.whisk-linkedin-engagement span {
+.whisk-li-actions {
+  display: flex;
+  justify-content: space-around;
+  padding: 4px 8px 6px;
+  color: var(--li-mute);
+  font-size: 13px;
+  font-weight: 600;
+}
+.whisk-li-actions span {
   display: flex;
   align-items: center;
   gap: 5px;
+  padding: 8px 4px;
 }
-.whisk-linkedin-outline {
-  margin: 16px auto 0;
+.whisk-li-comments {
+  padding: 4px 16px 14px;
 }
-.whisk-linkedin-copy {
+.whisk-li-add {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  color: #4a5967;
-  font-size: 11px;
-  letter-spacing: normal;
+  gap: 8px;
+  margin-bottom: 8px;
 }
-.whisk-linkedin-copy .whisk-primary {
-  color: #124e88;
-  border-color: #b6cadd;
-  background: #f7fbff;
+.whisk-li-add div {
+  flex: 1;
+  padding: 7px 12px;
+  border: 1px solid #b6b6b6;
+  border-radius: 20px;
+  color: var(--li-mute);
+  font-size: 13px;
 }
-.whisk-linkedin-copy [data-over="true"] {
-  color: #9c3d27;
-}
-.whisk-linkedin-copy-status {
-  display: block;
-  color: #4a5967;
-  font-size: 11px;
-  letter-spacing: normal;
-}
-.whisk-linkedin-copy-status:not(:empty) {
-  margin-top: 6px;
-}
-.whisk-linkedin-settings {
-  display: grid;
-  gap: 10px;
+.whisk-li-sort {
+  margin: 4px 0 8px;
+  color: var(--li-mute);
   font-size: 12px;
-  color: #35422f;
+  font-weight: 600;
+}
+.whisk-li-comment {
+  display: flex;
+  gap: 6px;
+}
+.whisk-li-bubble {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 0 8px 8px;
+  background: #f2f2f2;
+}
+.whisk-li-pin {
+  margin-bottom: 2px;
+  color: var(--li-mute);
+  font-size: 11px;
+  line-height: 15px;
+}
+.whisk-li-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.whisk-li-name em {
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #5f5f5f;
+  color: #fff;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 400;
+}
+.whisk-li-comment-text {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.whisk-linkedin-outline {
+  max-width: 555px;
+  margin: 16px auto 0;
 }
 .whisk-design-check {
   display: flex;
@@ -1524,42 +2116,179 @@
 .whisk-design-check input {
   accent-color: var(--whisk-accent);
 }
-.whisk-linkedin-settings p {
-  margin: 0;
+/* Publish's titlebar destination and right pane. */
+.whisk-publish-to {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--whisk-border);
+  border-radius: 8px;
+  background: #fff;
+  color: #1f2420;
+  font-size: 11px;
+  white-space: nowrap;
 }
-.whisk-linkedin-field {
-  min-width: 0;
-  border: 1px solid #e1e6db;
-  border-radius: 6px;
-  padding: 10px;
+.whisk-publish-to b {
+  color: var(--li-blue);
+  font-weight: 600;
 }
-.whisk-linkedin-field legend {
-  max-width: 100%;
-  padding: 0 4px;
-  overflow-wrap: anywhere;
+.whisk-publish-to:disabled {
+  opacity: 1 !important;
 }
-.whisk-linkedin-field .whisk-field {
-  margin-bottom: 10px;
+.whisk-inspector[data-publish] > .whisk-pane-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: #fff;
 }
-.whisk-linkedin-field textarea {
-  min-height: 56px;
+.whisk-inspector[data-publish] h4 {
+  margin: 16px 0 6px;
+  color: var(--whisk-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
-.whisk-linkedin-field .whisk-linkedin-art {
-  font-family: monospace;
+.whisk-inspector[data-publish] h4:first-child {
+  margin-top: 0;
 }
-.whisk-linkedin-actions {
+.whisk-publish-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--whisk-border);
+  background: #fff;
+}
+.whisk-publish-tabs > button {
+  padding: 11px 9px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--whisk-muted);
+  white-space: nowrap;
+}
+.whisk-publish-tabs > button[aria-pressed="true"] {
+  border-color: var(--whisk-green);
+  color: #1f2420;
+  font-weight: 600;
+}
+.whisk-publish-tabs-end {
+  display: flex;
+  margin-left: auto;
+}
+.whisk-publish-tabs-end .whisk-tool {
+  width: 28px;
+}
+.whisk-publish-pane {
+  padding: 12px 16px 18px;
+}
+.whisk-publish-closed {
+  padding: 18px 16px;
+}
+.whisk-publish-destinations {
+  display: grid;
+  gap: 8px;
+}
+.whisk-publish-destinations button {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--whisk-border);
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
 }
-.whisk-linkedin-field .whisk-linkedin-actions {
-  margin-top: 8px;
+.whisk-publish-destinations button:not(:disabled):hover,
+.whisk-publish-destinations button[aria-pressed="true"] {
+  border-color: var(--whisk-green);
 }
-.whisk-linkedin-actions button:disabled,
-.whisk-linkedin-copy button:disabled {
-  opacity: 0.5;
-  cursor: default;
+.whisk-publish-destinations small {
+  display: block;
+  color: var(--whisk-muted);
+  font-size: 11px;
+}
+.whisk-publish-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  color: #fff;
+}
+.whisk-publish-placeholder p {
+  margin: 0 0 8px;
+  color: var(--whisk-muted);
+}
+.whisk-publish-placeholder .whisk-publish-soon {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 20px;
+  background: #eef1ec;
+  color: var(--whisk-green);
+  font-size: 11px;
+  font-weight: 600;
+}
+.whisk-publish-section {
+  margin-bottom: 18px;
+}
+.whisk-publish-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.whisk-publish-checks li {
+  display: flex;
+  gap: 7px;
+  line-height: 1.35;
+}
+.whisk-publish-checks svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--whisk-green);
+}
+.whisk-publish-checks [data-ok="false"] svg {
+  color: var(--li-amber);
+}
+.whisk-publish-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.whisk-publish-button {
+  padding: 8px 10px;
+  border: 1px solid var(--whisk-border);
+  border-radius: 7px;
+  background: #fff;
+  color: #1f2420;
+  text-align: left;
+}
+.whisk-publish-button[data-primary] {
+  border-color: var(--whisk-green);
+  background: var(--whisk-green);
+  color: #fff;
+}
+.whisk-publish-button small {
+  display: block;
+  color: var(--whisk-muted);
+}
+.whisk-publish-status:empty {
+  display: none;
+}
+.whisk-publish-status {
+  color: var(--whisk-green);
+  font-size: 12px;
 }
 .whisk-inspector[data-design] .whisk-inspector-heading {
   margin-bottom: 16px;
@@ -1571,8 +2300,7 @@
   font-size: 13px;
 }
 .whisk-design-style-panel,
-.whisk-design-palette,
-.whisk-design-destination {
+.whisk-design-palette {
   display: grid;
   gap: 14px;
   color: #35422f;
@@ -1596,8 +2324,7 @@
   margin: 5px 0 0;
 }
 .whisk-design-symbols,
-.whisk-design-swatches,
-.whisk-destination-options {
+.whisk-design-swatches {
   display: grid;
   gap: 6px;
 }
@@ -1607,12 +2334,8 @@
 .whisk-design-swatches {
   grid-template-columns: repeat(auto-fit, minmax(83px, 1fr));
 }
-.whisk-destination-options {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
 .whisk-design-symbols button,
-.whisk-design-swatches button,
-.whisk-destination-options button {
+.whisk-design-swatches button {
   display: grid;
   place-items: center;
   gap: 4px;
@@ -1635,21 +2358,11 @@
   font-size: 19px;
   line-height: 1;
 }
-.whisk-destination-options button {
-  min-height: 72px;
-  font-size: 12px;
-}
 .whisk-design-symbols button:hover,
 .whisk-design-swatches button:hover,
-.whisk-design-swatches button[aria-pressed="true"],
-.whisk-destination-options button:hover {
+.whisk-design-swatches button[aria-pressed="true"] {
   background: #edf2eb;
   border-color: #a4b8a0;
-}
-.whisk-destination-options button[aria-pressed="true"] {
-  background: #e7f0fa;
-  border-color: #81a8cc;
-  color: #18476f;
 }
 .whisk-design-search {
   display: flex;
@@ -1681,9 +2394,6 @@
 }
 .whisk-design-details[open] > summary {
   margin-bottom: 8px;
-}
-.whisk-design-destination {
-  margin-bottom: 18px;
 }
 .whisk-dialog-backdrop {
   position: fixed;
@@ -1833,11 +2543,20 @@
   }
 }
 @container (max-width: 650px) {
-  .whisk-breadcrumb {
+  .whisk-breadcrumb,
+  .whisk-publish-to > span {
     display: none;
+  }
+  .whisk-publish-to b {
+    max-width: 64px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 @container (max-width: 440px) {
+  .whisk-publish-to b {
+    display: none;
+  }
   .whisk-toolbar {
     padding: 0 8px;
     gap: 4px;

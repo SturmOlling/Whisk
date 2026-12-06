@@ -36,8 +36,10 @@ write, and present their work while leaving them in control of their words.
    text. Typography, colors, and related preferences belong in settings. At rest,
    the titlebar fades with the chrome and lines dissolve at the page edges. The
    stored view key stays `sparse` so existing drafts and backups keep loading.
-2. **Designed:** preview the text as its audience will see it, using the document's
-   design preferences.
+2. **Publish:** preview the text where it is going. Closed until the document has a
+   destination: a LinkedIn post (Phone, Laptop and Pure previews, edited in the card, with
+   a first comment) or a Page that uses the document's design preferences. The stored
+   view key stays `designed`. Spec: `docs/design/publish/BRIEF.md`.
 3. **Review:** readable text with anchored highlights, notes, todos, and agent
    resolutions. Keep the writing editor mounted to preserve undo history.
 

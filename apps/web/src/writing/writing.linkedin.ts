@@ -13,8 +13,10 @@ const TextStyle = Schema.Union([Schema.Literal("plain"), LinkedInLetterStyle]);
 export type LinkedInLetterStyle = typeof LinkedInLetterStyle.Type;
 
 export const LINKEDIN_POST_LIMIT = 3_000;
-export const LINKEDIN_FIELD_LIMIT = 20;
+const LINKEDIN_FIELD_LIMIT = 20;
 export const LINKEDIN_FIELD_LENGTH = 2_000;
+/** LinkedIn's limit for a comment, which the first comment is. */
+export const LINKEDIN_COMMENT_LIMIT = 1_250;
 const FieldText = Schema.String.check(Schema.isMaxLength(LINKEDIN_FIELD_LENGTH));
 
 export const LinkedInPost = Schema.Struct({
@@ -31,6 +33,8 @@ export const LinkedInPost = Schema.Struct({
       style: TextStyle,
     }),
   ).check(Schema.isMaxLength(LINKEDIN_FIELD_LIMIT)),
+  // Plain text pinned under the post by its author. Newlines are kept exactly.
+  firstComment: Schema.optional(Schema.String.check(Schema.isMaxLength(LINKEDIN_COMMENT_LIMIT))),
 });
 
 export type LinkedInPostSettings = typeof LinkedInPost.Type;
@@ -119,6 +123,22 @@ export function linkedInFieldText(field: LinkedInPostField): string {
   );
 }
 
+/**
+ * A field is edited in the post as one text, its prefix followed by its text. An edit inside the
+ * prefix changes the prefix and an edit inside the text changes the text, so a new post from
+ * the same fields keeps its prefix.
+ */
+export function splitLinkedInFieldValue(
+  field: Pick<LinkedInPostField, "decoration" | "text">,
+  value: string,
+): Pick<LinkedInPostField, "decoration" | "text"> {
+  if (value.startsWith(field.decoration))
+    return { decoration: field.decoration, text: value.slice(field.decoration.length) };
+  if (value.endsWith(field.text))
+    return { decoration: value.slice(0, value.length - field.text.length), text: field.text };
+  return { decoration: value, text: "" };
+}
+
 export function linkedInPostText(
   document: Pick<WritingDocument, "title" | "blocks">,
   settings: LinkedInPostSettings,
@@ -146,4 +166,30 @@ export function linkedInPostText(
   return [...before, settings.includeTitle ? document.title : "", body.join("\n"), ...after]
     .filter((part) => part.trim())
     .join("\n\n");
+}
+
+/** U+2800 BRAILLE PATTERN BLANK: LinkedIn keeps a line holding it, where it drops an empty one. */
+const LINKEDIN_BLANK_LINE = "\u2800";
+
+const escapeHtml = (text: string) =>
+  text.replace(
+    /[&<>"]/g,
+    (character) => `&${{ "&": "amp", "<": "lt", ">": "gt", '"': "quot" }[character]};`,
+  );
+
+/**
+ * The clipboard flavors for pasting into LinkedIn. LinkedIn's composer reads the HTML, one
+ * paragraph per line, and collapses empty paragraphs unless a blank line carries U+2800.
+ * Both flavors carry the same lines.
+ */
+export function linkedInClipboard(text: string, protectBlankLines: boolean) {
+  // LinkedIn trims blank lines at either end, so they are not protected into the post.
+  const lines = text
+    .replace(/^(?:[^\S\n]*\n)+|(?:\n[^\S\n]*)+$/g, "")
+    .split("\n")
+    .map((line) => (protectBlankLines && !line.trim() ? LINKEDIN_BLANK_LINE : line));
+  return {
+    plain: lines.join("\n"),
+    html: lines.map((line) => `<p>${line ? escapeHtml(line) : "<br>"}</p>`).join(""),
+  };
 }

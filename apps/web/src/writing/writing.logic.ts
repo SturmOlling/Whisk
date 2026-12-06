@@ -131,6 +131,8 @@ const Document = Schema.Struct({
   answers: Schema.Record(Schema.String, ShortText),
   design: Design,
   linkedInPost: Schema.optional(LinkedInPost),
+  // Where Publish sends this document. LinkedIn is also marked by linkedInPost.active.
+  publishDestination: Schema.optional(Schema.Literals(["page", "linkedin"])),
   assistance: Schema.NullOr(
     Schema.Struct({
       ...AssistantOutput.fields,
@@ -146,6 +148,16 @@ const Document = Schema.Struct({
   conversation: Schema.optional(Conversation),
   fileName: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[^/\\\0]+\.md$/i))),
 });
+const PublishTab = Schema.Literals([
+  "editor",
+  "formats",
+  "signs",
+  "images",
+  "style",
+  "ship",
+  "context",
+  "todos",
+]);
 const Workspace = Schema.Struct({
   version: Schema.Literal(1),
   projects: Schema.Array(Project),
@@ -156,11 +168,16 @@ const Workspace = Schema.Struct({
   leftOpen: Schema.Boolean,
   rightPanel: Schema.NullOr(Schema.Literals(["context", "todos", "designer", "conversation"])),
   designedPanel: Schema.optional(Schema.NullOr(Schema.Literals(["styles", "destination"]))),
+  // LinkedIn's Publish tabs and device. Separate keys keep older builds able to read the workspace.
+  publishTab: Schema.optional(PublishTab),
+  publishDevice: Schema.optional(Schema.Literals(["phone", "laptop", "pure"])),
   preferences: Schema.Struct({
     font: Font,
     fontSize: Schema.Number.check(Schema.isBetween({ minimum: 16, maximum: 32 })),
     paper: Color,
     ink: Color,
+    linkedInProfile: Schema.optional(Schema.Struct({ name: ShortText, headline: ShortText })),
+    protectBlankLines: Schema.optional(Schema.Boolean),
   }),
 });
 export type WritingDocument = typeof Document.Type;
@@ -175,8 +192,24 @@ export type WritingBlock = typeof Block.Type;
 export type WritingRevision = typeof Revision.Type;
 export type WritingProject = typeof Project.Type;
 export type WritingFolder = typeof Folder.Type;
+export type WritingPublishTab = typeof PublishTab.Type;
 
 export const WRITING_STORAGE_KEY = "whisk:writing:v1";
+
+export type WritingPublishDestination = NonNullable<WritingDocument["publishDestination"]>;
+
+/** The chosen Publish destination. Documents from before the choice keep the one they used. */
+export function writingPublishDestination(
+  document: Pick<WritingDocument, "linkedInPost" | "publishDestination" | "design">,
+): WritingPublishDestination | null {
+  if (document.linkedInPost?.active) return "linkedin";
+  if (document.publishDestination === "page" || document.linkedInPost) return "page";
+  return Object.entries(DEFAULT_DESIGN).some(
+    ([key, value]) => document.design[key as keyof typeof DEFAULT_DESIGN] !== value,
+  )
+    ? "page"
+    : null;
+}
 
 export function writingContextProject(
   document: WritingDocument,

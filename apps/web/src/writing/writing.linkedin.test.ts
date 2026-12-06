@@ -1,9 +1,16 @@
 import { expect, it } from "vite-plus/test";
-import { DEFAULT_LINKEDIN_POST, linkedInPostText } from "./writing.linkedin";
+import {
+  DEFAULT_LINKEDIN_POST,
+  LINKEDIN_COMMENT_LIMIT,
+  linkedInClipboard,
+  linkedInPostText,
+  splitLinkedInFieldValue,
+} from "./writing.linkedin";
 import {
   decodeWritingDocument,
   documentMarkdown,
   newWritingDocument,
+  writingPublishDestination,
   type WritingBlock,
 } from "./writing.logic";
 
@@ -89,5 +96,79 @@ it("keeps destination styles in metadata and preserves ordinary Markdown formatt
   expect(linkedInPostText(restored, DEFAULT_LINKEDIN_POST)).toBe("𝔸 B 𝙲");
   expect(linkedInPostText(restored, { ...DEFAULT_LINKEDIN_POST, unicodeEmphasis: true })).toBe(
     "𝔸 𝗕 𝙲",
+  );
+});
+
+it("copies one paragraph per line and protects blank lines with U+2800 in both flavors", () => {
+  const text = "\n▶ SERIES · DAY 02\nHook\n\n  \nBody & <more>\n\n";
+  expect(linkedInClipboard(text, true)).toEqual({
+    plain: "▶ SERIES · DAY 02\nHook\n\u2800\n\u2800\nBody & <more>",
+    html: "<p>▶ SERIES · DAY 02</p><p>Hook</p><p>\u2800</p><p>\u2800</p><p>Body &amp; &lt;more&gt;</p>",
+  });
+  expect(linkedInClipboard(text, false)).toEqual({
+    plain: "▶ SERIES · DAY 02\nHook\n\n  \nBody & <more>",
+    html: "<p>▶ SERIES · DAY 02</p><p>Hook</p><p><br></p><p>  </p><p>Body &amp; &lt;more&gt;</p>",
+  });
+  // A first comment keeps its frame exactly, line by line.
+  const comment = "┏━━ ▶ BLIV FORFREMMET ━━━━━\n┃\n┃ 🎮 SPIL DET\n┗━━ DAG 02";
+  expect(linkedInClipboard(comment, true).plain).toBe(comment);
+  expect(linkedInClipboard(comment, true).html).toBe(
+    "<p>┏━━ ▶ BLIV FORFREMMET ━━━━━</p><p>┃</p><p>┃ 🎮 SPIL DET</p><p>┗━━ DAG 02</p>",
+  );
+});
+
+it("keeps a field's prefix when its text is edited in the post, and its text when the prefix is", () => {
+  const field = { decoration: "📌 ", text: "Notes 1" };
+  expect(splitLinkedInFieldValue(field, "📌 Notes 12")).toEqual({
+    decoration: "📌 ",
+    text: "Notes 12",
+  });
+  expect(splitLinkedInFieldValue(field, "📍 Notes 1")).toEqual({
+    decoration: "📍 ",
+    text: "Notes 1",
+  });
+  expect(splitLinkedInFieldValue(field, "Other")).toEqual({ decoration: "Other", text: "" });
+  expect(splitLinkedInFieldValue({ decoration: "", text: "" }, "New")).toEqual({
+    decoration: "",
+    text: "New",
+  });
+});
+
+it("stores the first comment exactly and rejects one over LinkedIn's comment limit", () => {
+  const draft = newWritingDocument("project");
+  const firstComment = "┏━━ Title\n┃\n\n┗━━ end  ";
+  const document = { ...draft, linkedInPost: { ...DEFAULT_LINKEDIN_POST, firstComment } };
+  expect(decodeWritingDocument(JSON.stringify(document)).linkedInPost?.firstComment).toBe(
+    firstComment,
+  );
+  expect(() =>
+    decodeWritingDocument(
+      JSON.stringify({
+        ...draft,
+        linkedInPost: {
+          ...DEFAULT_LINKEDIN_POST,
+          firstComment: "x".repeat(LINKEDIN_COMMENT_LIMIT + 1),
+        },
+      }),
+    ),
+  ).toThrow();
+});
+
+it("keeps each document's Publish destination, including documents from before the choice", () => {
+  const draft = newWritingDocument("project");
+  expect(writingPublishDestination(draft)).toBeNull();
+  expect(writingPublishDestination({ ...draft, publishDestination: "page" })).toBe("page");
+  expect(writingPublishDestination({ ...draft, linkedInPost: DEFAULT_LINKEDIN_POST })).toBe(
+    "linkedin",
+  );
+  // An earlier LinkedIn post switched back to the page, and an earlier designed page.
+  expect(
+    writingPublishDestination({
+      ...draft,
+      linkedInPost: { ...DEFAULT_LINKEDIN_POST, active: false },
+    }),
+  ).toBe("page");
+  expect(writingPublishDestination({ ...draft, design: { ...draft.design, layout: "note" } })).toBe(
+    "page",
   );
 });

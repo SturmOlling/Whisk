@@ -182,6 +182,8 @@ export default defineConfig({
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
       ".macroscope/ignore.md",
+      // Design mockup: whitespace inside contenteditable is load-bearing.
+      "docs/design/publish/mockup.html",
       ".alchemy",
       "dist",
       "dist-electron",

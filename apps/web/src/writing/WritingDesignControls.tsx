@@ -1,5 +1,5 @@
 /* oxlint-disable shadcn/no-unknown-classes -- Writing controls use the feature stylesheet. */
-import { Bot, FileText, Linkedin } from "lucide-react";
+import { Bot } from "lucide-react";
 import type { WritingDocument } from "./writing.logic";
 
 type Design = WritingDocument["design"];
@@ -84,50 +84,5 @@ export function WritingPageAppearance({ design, onChange }: DesignControls) {
         />
       </label>
     </>
-  );
-}
-
-export function WritingDesignDestination({
-  linkedIn,
-  text,
-  onChoose,
-  onIncludeTitle,
-}: {
-  linkedIn: WritingDocument["linkedInPost"];
-  text: string;
-  onChoose: (linkedIn: boolean) => void;
-  onIncludeTitle: (value: boolean) => void;
-}) {
-  return (
-    <div className="whisk-design-destination">
-      <div className="whisk-destination-options" role="group" aria-label="Post destination">
-        <button type="button" aria-pressed={!linkedIn?.active} onClick={() => onChoose(false)}>
-          <FileText size={22} /> Page
-        </button>
-        <button
-          type="button"
-          aria-pressed={Boolean(linkedIn?.active)}
-          onClick={() => onChoose(true)}
-        >
-          <Linkedin size={23} className="whisk-linkedin-brand" /> LinkedIn post
-        </button>
-      </div>
-      {linkedIn?.active && (
-        <>
-          <label className="whisk-design-check">
-            <input
-              type="checkbox"
-              checked={linkedIn.includeTitle}
-              onChange={(event) => onIncludeTitle(event.target.checked)}
-            />
-            Include document title
-          </label>
-          <details className="whisk-design-details">
-            <summary>Copy-ready text</summary>
-            <p className="whisk-linkedin-text">{text || "Start writing to see the text here."}</p>
-          </details>
-        </>
-      )}
-    </div>
   );
 }

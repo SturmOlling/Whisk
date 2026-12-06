@@ -140,16 +140,8 @@ export function LinkedInStyleOptions({
   );
 }
 
-export function WritingDesignPalette({
-  fields,
-  onInsert,
-}: {
-  fields: readonly LinkedInPostField[] | undefined;
-  onInsert: (symbol: string, field?: LinkedInPostField) => void;
-}) {
+export function WritingDesignPalette({ onInsert }: { onInsert: (symbol: string) => void }) {
   const [query, setQuery] = useState("");
-  const [fieldId, setFieldId] = useState("");
-  const field = fields?.find((field) => field.id === fieldId);
   const search = query.trim().toLowerCase();
   const groups = Object.entries(symbolGroups)
     .map(([group, symbols]) => ({
@@ -163,19 +155,6 @@ export function WritingDesignPalette({
   return (
     <section className="whisk-design-palette" aria-label="Icons and symbols">
       <h3>Icons &amp; symbols</h3>
-      {fields?.length ? (
-        <label className="whisk-field">
-          <span>Insert into</span>
-          <select value={field?.id ?? ""} onChange={(event) => setFieldId(event.target.value)}>
-            <option value="">Draft at cursor</option>
-            {fields.map((field, index) => (
-              <option key={field.id} value={field.id}>
-                {field.label.trim() || `Field ${index + 1}`} prefix
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
       <label className="whisk-design-search">
         <Search size={16} aria-hidden="true" />
         <input
@@ -191,11 +170,7 @@ export function WritingDesignPalette({
           <div className="whisk-design-symbols">
             {symbols.map(([symbol, name]) => (
               <Tooltip key={symbol}>
-                <TooltipTrigger
-                  type="button"
-                  aria-label={name}
-                  onClick={() => onInsert(symbol, field)}
-                >
+                <TooltipTrigger type="button" aria-label={name} onClick={() => onInsert(symbol)}>
                   {symbol}
                 </TooltipTrigger>
                 <TooltipPopup>{name}</TooltipPopup>
