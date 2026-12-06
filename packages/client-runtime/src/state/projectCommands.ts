@@ -223,6 +223,21 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    // Images and clips for writing projects. Reads are commands, so large files are not cached.
+    readBinaryFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:read-binary-file",
+      tag: WS_METHODS.projectsReadBinaryFile,
+    }),
+    writeBinaryFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:write-binary-file",
+      tag: WS_METHODS.projectsWriteBinaryFile,
+      scheduler: fileScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.cwd, input.relativePath]),
+      },
+    }),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",
       tag: WS_METHODS.projectsWriteFile,

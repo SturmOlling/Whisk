@@ -41,16 +41,27 @@ and pasting the copied text into LinkedIn lost every blank line.
 
 ### Storage
 
-- **Kit:** one file for the whole app, e.g. `publish/linkedin-kit.json` under
-  Whisk's home, written through the existing authenticated filesystem API with the
-  same guarded, debounced, atomic writes and browser recovery copy used for
-  project files. If the API cannot reach a home path, stop and report what you
-  found before inventing a new server endpoint. Schema-validate on load; malformed
-  data must never wipe the kit (keep the bad file, load defaults, show a notice).
-- **Series:** `.whisk/publish/series/<id>.json` in the project folder. Series
-  images live as readable files in the project, `publish/<series-slug>/`. If the
-  filesystem API only writes text, report it and leave Images as a stub that keeps
-  image paths; do not store GIFs as data URLs in JSON.
+- **Kit:** one file for the whole app, `publish/linkedin-kit.json` under Whisk's
+  home (`~/.whisk-app`, from `packages/shared/src/appIdentity.ts`). The project
+  filesystem API only writes inside registered project roots, so add a narrow,
+  authenticated server method pair (read/write the Publish kit), following the
+  existing contracts/RPC patterns: fixed path only (no caller-supplied paths),
+  JSON text, size cap, `expectedContents` guard like `writeFile`, atomic write.
+  Client side: debounced, guarded saves and a browser recovery copy, as for
+  project files. Schema-validate on load; malformed data must never wipe the kit
+  (keep the bad file as `linkedin-kit.invalid-<time>.json`, load defaults, show a
+  notice). When no server environment is available, keep the kit in browser
+  storage and say so in the Style tab.
+- **Series:** stored with its project. Folder-backed projects:
+  `.whisk/publish/series/<id>.json`. Browser-only projects and unfiled documents:
+  in the browser workspace store with their documents, and carried along by
+  "Save to folder".
+- **Images:** readable files in the project folder, `publish/<series-slug>/`.
+  Add a binary write to the project filesystem API (base64 over the wire, same
+  workspace-root and symlink checks as `writeFile`, size cap 15 MB, image/GIF/MP4
+  only) and a matching binary read for previews. Never store images as data URLs
+  in JSON. Browser-only projects show "Save the project to a folder to add
+  images".
 - **Kit import/export** as a JSON file, so a kit can be moved or seeded.
 - **Default kit** (open source, generic, nobody's personal content): the sign
   catalogue below, the default faces, one example format "Series post". Profile

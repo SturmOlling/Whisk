@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts";
 import type { WritingFolderActions } from "./useWritingFiles";
 import { prepareWritingTurn } from "./writing.conversation";
+import { createPublishKitStore } from "./writing.kit";
 import { DEFAULT_LINKEDIN_POST } from "./writing.linkedin";
 import "../index.css";
 
@@ -66,6 +67,7 @@ function setup() {
     },
   };
   const store = createWritingStore(storage);
+  const kit = createPublishKitStore(storage);
   const assistant: WritingAssistant = {
     busy: false,
     available: false,
@@ -75,7 +77,7 @@ function setup() {
     generate: () => {},
     cancel: () => {},
   };
-  return { store, storage, assistant };
+  return { store, kit, storage, assistant };
 }
 
 async function typeBody(editor: Locator, text: string) {
@@ -489,11 +491,13 @@ const selectAll = navigator.platform.toLowerCase().includes("mac")
 
 it("chooses LinkedIn in Publish, edits the post and first comment in the card, and switches devices", async () => {
   await page.viewport(1440, 900);
-  const { store, storage, assistant } = setup();
+  const { store, kit, storage, assistant } = setup();
   const originalId = store.getSnapshot().workspace.activeDocumentId;
   store.updateDocument(originalId, (document) => ({ ...document, title: "Working title" }));
   store.update((state) => ({ ...state, includeOutline: false }));
-  await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
+  await using screen = await render(
+    <WritingWorkspace store={store} kit={kit} assistant={assistant} />,
+  );
   const editor = screen.getByRole("textbox", { name: "Your writing" });
   const editorElement = editor.element();
 
@@ -530,16 +534,16 @@ it("chooses LinkedIn in Publish, edits the post and first comment in the card, a
 
   // Signs go to the text that last had focus.
   await tools.getByRole("button", { name: "Signs", exact: true }).click();
-  const palette = screen.getByRole("region", { name: "Icons and symbols" });
-  await palette.getByRole("textbox", { name: "Search icons and symbols" }).fill("rocket");
-  await palette.getByRole("button", { name: "Rocket", exact: true }).click();
+  await tools.getByRole("searchbox", { name: "Search signs" }).fill("rocket");
+  await tools.getByRole("button", { name: "Rocket", exact: true }).click();
   await expect
     .poll(() => store.getSnapshot().workspace.documents[0]!.linkedInPost?.firstComment)
     .toBe(`${comment}🚀`);
   await page.elementLocator(editor.element().querySelector("p")!).click();
   await userEvent.keyboard("{End}");
-  await palette.getByRole("button", { name: "Rocket", exact: true }).click();
+  await tools.getByRole("button", { name: "Rocket", exact: true }).click();
   await expect.poll(() => store.getSnapshot().workspace.documents[0]!.text).toBe("A short post🚀");
+  await tools.getByRole("searchbox", { name: "Search signs" }).fill("");
   await page.elementLocator(editor.element().querySelector("p")!).click();
   await userEvent.keyboard(selectAll);
   await screen
@@ -601,7 +605,7 @@ it("chooses LinkedIn in Publish, edits the post and first comment in the card, a
 
 it("places the “…more” fold under the third line at every device scale and expands Pure", async () => {
   await page.viewport(1440, 900);
-  const { store, assistant } = setup();
+  const { store, kit, assistant } = setup();
   const text = ["One", "Two", "Three"].join("\n");
   store.updateDocument(store.getSnapshot().workspace.activeDocumentId, (document) => ({
     ...document,
@@ -610,7 +614,9 @@ it("places the “…more” fold under the third line at every device scale and
     linkedInPost: { ...DEFAULT_LINKEDIN_POST, firstComment: "Short line\n" + "word ".repeat(40) },
   }));
   store.update((state) => ({ ...state, view: "designed", includeOutline: false }));
-  await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
+  await using screen = await render(
+    <WritingWorkspace store={store} kit={kit} assistant={assistant} />,
+  );
   const preview = screen.getByRole("article", { name: "LinkedIn post preview" });
   await expect.element(preview).toBeVisible();
   const card = preview.element() as HTMLElement;
@@ -675,7 +681,7 @@ it("places the “…more” fold under the third line at every device scale and
 
 it("copies the post and first comment with protected blank lines in plain text and HTML", async () => {
   await page.viewport(1440, 900);
-  const { store, assistant } = setup();
+  const { store, kit, assistant } = setup();
   const text = "Hook line\nSecond line";
   store.updateDocument(store.getSnapshot().workspace.activeDocumentId, (document) => ({
     ...document,
@@ -687,7 +693,9 @@ it("copies the post and first comment with protected blank lines in plain text a
     linkedInPost: { ...DEFAULT_LINKEDIN_POST, firstComment: "┏━━ Links\n┃\n┗━━ <end>" },
   }));
   store.update((state) => ({ ...state, view: "designed", publishTab: "ship" }));
-  await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
+  await using screen = await render(
+    <WritingWorkspace store={store} kit={kit} assistant={assistant} />,
+  );
   const checks = screen.getByRole("list", { name: "Checks" });
   await expect.element(checks.getByText("37 / 3,000 characters")).toBeVisible();
   await expect.element(checks.getByText("Blank lines protected for paste")).toBeVisible();
@@ -725,7 +733,7 @@ it("copies the post and first comment with protected blank lines in plain text a
 
 it("loads an earlier LinkedIn post with fields and keeps them editable in the card", async () => {
   await page.viewport(1440, 900);
-  const { store, storage, assistant } = setup();
+  const { store, kit, storage, assistant } = setup();
   const id = store.getSnapshot().workspace.activeDocumentId;
   store.updateDocument(id, (document) => ({
     ...document,
@@ -761,7 +769,9 @@ it("loads an earlier LinkedIn post with fields and keeps them editable in the ca
   storage.setItem("whisk:writing:v1", JSON.stringify(raw));
   const restored = createWritingStore(storage);
   expect(restored.getSnapshot().error).toBeNull();
-  await using screen = await render(<WritingWorkspace store={restored} assistant={assistant} />);
+  await using screen = await render(
+    <WritingWorkspace store={restored} kit={kit} assistant={assistant} />,
+  );
   const preview = screen.getByRole("article", { name: "LinkedIn post preview" });
   await expect.element(preview.getByText("📌 𝗡𝗼𝘁𝗲𝘀 𝟭")).toBeVisible();
   await expect
@@ -775,21 +785,170 @@ it("loads an earlier LinkedIn post with fields and keeps them editable in the ca
   await field.click();
   await userEvent.keyboard("{End}0");
   await expect
-    .poll(() => restored.getSnapshot().workspace.documents[0]!.linkedInPost!.fields[0])
-    .toMatchObject({ decoration: "📌 ", text: "Notes 10", style: "bold" });
+    .poll(() => restored.getSnapshot().workspace.documents[0]!.linkedInPost!.slotText?.header)
+    .toBe("📌 Notes 10");
   await screen.getByRole("button", { name: "Ship", exact: true }).click();
   await expect
     .element(screen.getByRole("list", { name: "Checks" }).getByText("36 / 3,000 characters"))
     .toBeVisible();
   await screen.getByRole("button", { name: "Formats", exact: true }).click();
-  await screen.getByRole("button", { name: "New post with these fields" }).click();
-  const next = restored.getSnapshot().workspace;
-  expect(next.activeDocumentId).not.toBe(id);
-  expect(next.documents.at(-1)!.linkedInPost!.fields.map((item) => item.decoration)).toEqual([
-    "📌 ",
-    "→ ",
-  ]);
-  expect(next.documents.at(-1)!.linkedInPost!.fields.map((item) => item.text)).toEqual(["", ""]);
+  await screen.getByRole("button", { name: "Save this post as a format" }).click();
+  await screen.getByRole("textbox", { name: "Format name" }).fill("Migrated notes");
+  await screen.getByRole("button", { name: "Save format" }).click();
+  expect(kit.getSnapshot().kit.formats.some((format) => format.name === "Migrated notes")).toBe(
+    true,
+  );
+});
+
+it("applies a series format, picks a mood face, detaches/resets a slot, reorders slots, and starts the next post", async () => {
+  await page.viewport(1440, 900);
+  const { store, kit, assistant } = setup();
+  const firstId = store.getSnapshot().workspace.activeDocumentId;
+  const projectId = store.getSnapshot().workspace.documents[0]!.projectId;
+  store.updateDocument(firstId, (document) => ({
+    ...document,
+    publishDestination: "linkedin",
+    linkedInPost: { ...DEFAULT_LINKEDIN_POST },
+  }));
+  store.update((state) => ({ ...state, view: "designed", publishTab: "formats", leftOpen: false }));
+  await using screen = await render(
+    <WritingWorkspace store={store} kit={kit} assistant={assistant} />,
+  );
+  const tools = screen.getByRole("complementary", { name: "Publish tools" });
+  const preview = screen.getByRole("article", { name: "LinkedIn post preview" });
+
+  // Apply the default Series post format.
+  await tools.getByRole("button", { name: /Series post/ }).click();
+  await tools.getByRole("button", { name: "Apply to this post" }).click();
+  const firstLine = preview.getByRole("textbox", { name: "First line" });
+  await expect.element(firstLine).toHaveValue("▶ Series post · 01 ▰▱▱▱▱▱▱▱▱▱");
+  const comment = preview.getByRole("textbox", { name: "First comment" });
+  await expect
+    .element(comment)
+    .toHaveValue("┏━━ Series post\n┃\n┃ Links and notes\n┃\n┗━━ 01 of 10 ▰▱▱▱▱▱▱▱▱▱");
+
+  // Choosing a face renders {face} live.
+  await tools.getByRole("button", { name: /\(o_O\)/ }).click();
+  await expect.element(firstLine).toHaveValue("▶ Series post · 01 ▰▱▱▱▱▱▱▱▱▱ (o_O)");
+
+  // Editing a templated slot detaches it and offers Reset to template.
+  await firstLine.click();
+  await userEvent.keyboard("{End}!");
+  await expect.element(firstLine).toHaveValue("▶ Series post · 01 ▰▱▱▱▱▱▱▱▱▱ (o_O)!");
+  const reset = preview.getByRole("button", { name: /Reset to template/ });
+  await expect.element(reset).toBeVisible();
+  await reset.click();
+  await expect.element(firstLine).toHaveValue("▶ Series post · 01 ▰▱▱▱▱▱▱▱▱▱ (o_O)");
+  await expect.element(reset).not.toBeInTheDocument();
+
+  // Keyboard reordering moves a slot and keeps focus on its grip.
+  const hookGrip = tools.getByRole("button", { name: "Move Hook" });
+  await hookGrip.click();
+  await userEvent.keyboard("{ArrowUp}");
+  expect(kit.getSnapshot().kit.formats[0]!.slots[0]!.kind).toBe("hook");
+
+  // Next post creates a new document in the same project for episode 02, face cleared.
+  await tools.getByRole("button", { name: "+ Next post (02)" }).click();
+  const workspace = store.getSnapshot().workspace;
+  expect(workspace.activeDocumentId).not.toBe(firstId);
+  const second = workspace.documents.find((doc) => doc.id === workspace.activeDocumentId)!;
+  expect(second.projectId).toBe(projectId);
+  expect(second.linkedInPost?.episode).toBe(2);
+  expect(second.linkedInPost?.face).toBeUndefined();
+  await expect
+    .element(preview.getByRole("textbox", { name: "First line" }))
+    .toHaveValue("▶ Series post · 02 ▰▰▱▱▱▱▱▱▱▱");
+  await expect
+    .element(preview.getByRole("textbox", { name: "First comment" }))
+    .toHaveValue("┏━━ Series post\n┃\n┃ Links and notes\n┃\n┗━━ 02 of 10 ▰▰▱▱▱▱▱▱▱▱");
+});
+
+it("saves selection to Mine, filters Signs with mono legend, edits Style and profile, and uploads series images in folder projects", async () => {
+  await page.viewport(1440, 900);
+  const { store, kit, storage, assistant } = setup();
+  const { folders } = folderActions(store, storage);
+  const writtenImages = new Map<string, { base64: string; mimeType: string }>();
+  folders.images = {
+    read: async (_folder, path) => writtenImages.get(path) ?? null,
+    write: async (_folder, path, base64) => {
+      writtenImages.set(path, { base64, mimeType: "image/png" });
+    },
+  };
+  const docId = store.getSnapshot().workspace.activeDocumentId;
+  store.updateDocument(docId, (document) => ({
+    ...document,
+    text: "Keep this phrase",
+    blocks: [{ kind: "paragraph", text: "Keep this phrase" }],
+    publishDestination: "linkedin",
+    linkedInPost: { ...DEFAULT_LINKEDIN_POST },
+  }));
+  store.update((state) => ({ ...state, view: "designed", publishTab: "signs", leftOpen: false }));
+  await using screen = await render(
+    <WritingWorkspace store={store} kit={kit} folders={folders} assistant={assistant} />,
+  );
+  const tools = screen.getByRole("complementary", { name: "Publish tools" });
+  const preview = screen.getByRole("article", { name: "LinkedIn post preview" });
+  const editor = screen.getByRole("textbox", { name: "Your writing" });
+
+  // Save selection to Mine from the post's selection toolbar.
+  await page.elementLocator(editor.element().querySelector("p")!).click();
+  await userEvent.keyboard(selectAll);
+  await screen.getByRole("button", { name: "Save to Mine" }).click();
+  await expect
+    .element(tools.getByRole("button", { name: "Insert Keep this phrase" }))
+    .toBeVisible();
+
+  // Filter chips show mono legend for Frames.
+  await tools.getByRole("button", { name: "Frames", exact: true }).click();
+  await expect.element(tools.getByText(/Needs a monospace font/)).toBeVisible();
+
+  // Style edits update the preview profile and persist house style.
+  await tools.getByRole("button", { name: "Style", exact: true }).click();
+  await tools.getByRole("textbox", { name: "Name" }).fill("Ada Lovelace");
+  await tools.getByRole("textbox", { name: "Headline" }).fill("Analytical Engine");
+  await tools.getByRole("textbox", { name: "House style" }).fill("Short lines.");
+  expect(preview.element().querySelector(".whisk-li-who b")?.textContent).toBe(
+    "Ada Lovelace · You",
+  );
+  await expect.element(preview.getByText("Analytical Engine")).toBeVisible();
+  expect(kit.getSnapshot().kit.houseStyle).toBe("Short lines.");
+
+  // Images tab prompts to save to a folder when browser-only, and uploads when folder-backed.
+  await tools.getByRole("button", { name: "Formats", exact: true }).click();
+  await tools.getByRole("button", { name: /Series post/ }).click();
+  await tools.getByRole("button", { name: "Apply to this post" }).click();
+  await tools.getByRole("button", { name: "Images", exact: true }).click();
+  await expect.element(tools.getByText(/Save the project to a folder to add images/)).toBeVisible();
+
+  const projectId = store.getSnapshot().workspace.documents[0]!.projectId;
+  store.update((state) => ({
+    ...state,
+    projects: state.projects.map((project) =>
+      project.id === projectId
+        ? {
+            ...project,
+            folder: {
+              environmentId: folders.primaryId!,
+              projectId: ProjectId.make("folder-project"),
+              path: "/writing/series",
+            },
+          }
+        : project,
+    ),
+  }));
+  await expect
+    .element(tools.getByRole("button", { name: /Drop a GIF, PNG or MP4 for post 01/ }))
+    .toBeVisible();
+  const fileInput = tools.element().querySelector<HTMLInputElement>('input[type="file"]')!;
+  const png = new File([new Uint8Array([137, 80, 78, 71])], "day01.png", { type: "image/png" });
+  const transfer = new DataTransfer();
+  transfer.items.add(png);
+  fileInput.files = transfer.files;
+  fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+  await expect.poll(() => writtenImages.size).toBe(1);
+  await expect.element(preview.getByRole("figure", { name: "Post image" })).toBeVisible();
+  await tools.getByRole("button", { name: "Take the image off post 01" }).click();
+  await expect.element(preview.getByRole("figure", { name: "Image slot" })).toBeVisible();
 });
 
 it("formats selected text beside the selection and preserves headings and lists across views and reload", async () => {

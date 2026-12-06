@@ -3,8 +3,8 @@ import { WritingWorkspace } from "../writing/WritingWorkspace";
 import { useWritingSession } from "../writing/WritingSession";
 
 function WriteRoute() {
-  const { assistant, store, folders } = useWritingSession();
-  return <WritingWorkspace assistant={assistant} store={store} folders={folders} />;
+  const { assistant, store, folders, kit } = useWritingSession();
+  return <WritingWorkspace assistant={assistant} store={store} folders={folders} kit={kit} />;
 }
 
 export const Route = createFileRoute("/write")({

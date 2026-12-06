@@ -19,10 +19,35 @@ export const LINKEDIN_FIELD_LENGTH = 2_000;
 export const LINKEDIN_COMMENT_LIMIT = 1_250;
 const FieldText = Schema.String.check(Schema.isMaxLength(LINKEDIN_FIELD_LENGTH));
 
+const SlotId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
+export const LINKEDIN_SLOT_LIMIT = 30;
+export const LINKEDIN_MAX_EPISODE = 999;
+
+/**
+ * One part of a post: the body (the draft), lines before or after it, the image, or the first
+ * comment. A template may use the variables in `writing.publish.ts`.
+ */
+export const LinkedInSlot = Schema.Struct({
+  id: SlotId,
+  kind: Schema.Literals(["first-line", "hook", "body", "image", "first-comment", "text"]),
+  label: FieldText,
+  template: FieldText,
+  // Before or after the body. Kept in step with the order whenever slots move.
+  position: Schema.Literals(["before", "after"]),
+  maxCharsPerLine: Schema.optional(
+    Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 1_000 })),
+  ),
+  // Letters for the slot's own text, kept from earlier posts' styled fields.
+  style: Schema.optional(LinkedInLetterStyle),
+});
+export type LinkedInSlot = typeof LinkedInSlot.Type;
+export type LinkedInSlotKind = LinkedInSlot["kind"];
+
 export const LinkedInPost = Schema.Struct({
   active: Schema.Boolean,
   includeTitle: Schema.Boolean,
   unicodeEmphasis: Schema.Boolean,
+  // Earlier builds' fields around the text. Loading moves them into `slots`, so this stays empty.
   fields: Schema.Array(
     Schema.Struct({
       id: FieldText,
@@ -33,12 +58,29 @@ export const LinkedInPost = Schema.Struct({
       style: TextStyle,
     }),
   ).check(Schema.isMaxLength(LINKEDIN_FIELD_LIMIT)),
-  // Plain text pinned under the post by its author. Newlines are kept exactly.
+  // Plain text pinned under the post by its author. Newlines are kept exactly. With a
+  // first-comment slot it is the comment's own text, and absent while the comment follows its
+  // template.
   firstComment: Schema.optional(Schema.String.check(Schema.isMaxLength(LINKEDIN_COMMENT_LIMIT))),
+  // The post's slots, copied from its format when applied, or its own.
+  slots: Schema.optional(Schema.Array(LinkedInSlot).check(Schema.isMaxLength(LINKEDIN_SLOT_LIMIT))),
+  formatId: Schema.optional(SlotId),
+  seriesId: Schema.optional(SlotId),
+  episode: Schema.optional(
+    Schema.Number.check(
+      Schema.isInt(),
+      Schema.isBetween({ minimum: 0, maximum: LINKEDIN_MAX_EPISODE }),
+    ),
+  ),
+  // The face glyph chosen for this post; `{face}` renders it.
+  face: Schema.optional(Schema.String.check(Schema.isMaxLength(40))),
+  // Text a slot keeps for this post instead of its template: edited (detached) slots and the hook.
+  slotText: Schema.optional(Schema.Record(Schema.String, FieldText)),
 });
 
 export type LinkedInPostSettings = typeof LinkedInPost.Type;
 export type LinkedInPostField = LinkedInPostSettings["fields"][number];
+export type LinkedInTextStyle = typeof TextStyle.Type;
 
 export const DEFAULT_LINKEDIN_POST: LinkedInPostSettings = {
   active: true,
@@ -79,6 +121,34 @@ const doubleStruckCapitals: Readonly<Record<string, string>> = {
   Z: "ℤ",
 };
 
+const plainLetters = new Map<string, string>();
+for (const [style, alphabet] of Object.entries(alphabets)) {
+  for (let index = 0; index < 26; index++) {
+    plainLetters.set(String.fromCodePoint(alphabet.upper + index), String.fromCharCode(65 + index));
+    plainLetters.set(String.fromCodePoint(alphabet.lower + index), String.fromCharCode(97 + index));
+  }
+  if ("digit" in alphabet)
+    for (let index = 0; index < 10; index++)
+      plainLetters.set(
+        String.fromCodePoint(alphabet.digit + index),
+        String.fromCharCode(48 + index),
+      );
+  if (style === "doubleStruck")
+    for (const [letter, glyph] of Object.entries(doubleStruckCapitals))
+      plainLetters.set(glyph, letter);
+}
+
+/** Turns styled Unicode letters back into plain ones. */
+export function plainLetterText(text: string): string {
+  return [...text].map((character) => plainLetters.get(character) ?? character).join("");
+}
+
+/** Applies a letter style to plain text, or makes styled text plain again. */
+export function letterStyledText(text: string, style: LinkedInTextStyle): string {
+  const plain = plainLetterText(text);
+  return style === "plain" ? plain : styleText(plain, () => style);
+}
+
 function styledCharacter(character: string, style: typeof TextStyle.Type) {
   if (style === "plain") return character;
   if (style === "doubleStruck" && doubleStruckCapitals[character])
@@ -92,7 +162,7 @@ function styledCharacter(character: string, style: typeof TextStyle.Type) {
   return character;
 }
 
-function styleText(text: string, styleAt: (offset: number) => typeof TextStyle.Type) {
+export function styleText(text: string, styleAt: (offset: number) => typeof TextStyle.Type) {
   // Match protected tokens before individual characters. The mark ranges use UTF-16 offsets.
   return text.replace(
     /((?:https?:\/\/|www\.)\S+|[#@][\p{L}\p{M}\p{N}_]+|(?<![\w.+-])[\w.+-]+@[\w.-]+\.[a-z]+)|([a-z0-9])(?![\p{M}\u200d])/giu,
@@ -116,32 +186,17 @@ function styledBlock(block: WritingBlock, unicodeEmphasis: boolean) {
   });
 }
 
-export function linkedInFieldText(field: LinkedInPostField): string {
-  return (
-    field.decoration +
-    (field.style === "plain" ? field.text : styleText(field.text, () => field.style))
-  );
-}
-
 /**
- * A field is edited in the post as one text, its prefix followed by its text. An edit inside the
- * prefix changes the prefix and an edit inside the text changes the text, so a new post from
- * the same fields keeps its prefix.
+ * The post as LinkedIn receives it: the slots before the body, the title when included, the body,
+ * then the slots after it. Parts are separated by a blank line.
  */
-export function splitLinkedInFieldValue(
-  field: Pick<LinkedInPostField, "decoration" | "text">,
-  value: string,
-): Pick<LinkedInPostField, "decoration" | "text"> {
-  if (value.startsWith(field.decoration))
-    return { decoration: field.decoration, text: value.slice(field.decoration.length) };
-  if (value.endsWith(field.text))
-    return { decoration: value.slice(0, value.length - field.text.length), text: field.text };
-  return { decoration: value, text: "" };
-}
-
 export function linkedInPostText(
   document: Pick<WritingDocument, "title" | "blocks">,
-  settings: LinkedInPostSettings,
+  settings: Pick<LinkedInPostSettings, "includeTitle" | "unicodeEmphasis">,
+  around: { readonly before: readonly string[]; readonly after: readonly string[] } = {
+    before: [],
+    after: [],
+  },
 ): string {
   const body: string[] = [];
   let number = 0;
@@ -157,13 +212,12 @@ export function linkedInPostText(
     else if (block.kind === "quote") body.push(`“${text}”`);
     else body.push(text);
   }
-  const before: string[] = [];
-  const after: string[] = [];
-  for (const field of settings.fields) {
-    const content = linkedInFieldText(field);
-    if (content.trim()) (field.position === "before" ? before : after).push(content);
-  }
-  return [...before, settings.includeTitle ? document.title : "", body.join("\n"), ...after]
+  return [
+    ...around.before,
+    settings.includeTitle ? document.title : "",
+    body.join("\n"),
+    ...around.after,
+  ]
     .filter((part) => part.trim())
     .join("\n\n");
 }

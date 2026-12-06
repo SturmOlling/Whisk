@@ -283,7 +283,17 @@ import {
   ProjectWriteFileError,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
+  ProjectReadBinaryFileInput,
+  ProjectReadBinaryFileResult,
+  ProjectWriteBinaryFileInput,
+  ProjectWriteBinaryFileResult,
 } from "./project.ts";
+import {
+  PublishKitError,
+  PublishKitReadResult,
+  PublishKitWriteInput,
+  PublishKitWriteResult,
+} from "./publish.ts";
 import {
   TerminalAttachInput,
   TerminalObserveInput,
@@ -445,6 +455,10 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectsReadBinaryFile: "projects.readBinaryFile",
+  projectsWriteBinaryFile: "projects.writeBinaryFile",
+  publishReadKit: "publish.readKit",
+  publishWriteKit: "publish.writeKit",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -1543,6 +1557,30 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsReadBinaryFileRpc = Rpc.make(WS_METHODS.projectsReadBinaryFile, {
+  payload: ProjectReadBinaryFileInput,
+  success: ProjectReadBinaryFileResult,
+  error: Schema.Union([ProjectReadFileError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsWriteBinaryFileRpc = Rpc.make(WS_METHODS.projectsWriteBinaryFile, {
+  payload: ProjectWriteBinaryFileInput,
+  success: ProjectWriteBinaryFileResult,
+  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
+});
+
+const WsPublishReadKitRpc = Rpc.make(WS_METHODS.publishReadKit, {
+  payload: Schema.Struct({}),
+  success: PublishKitReadResult,
+  error: Schema.Union([PublishKitError, EnvironmentAuthorizationError]),
+});
+
+const WsPublishWriteKitRpc = Rpc.make(WS_METHODS.publishWriteKit, {
+  payload: PublishKitWriteInput,
+  success: PublishKitWriteResult,
+  error: Schema.Union([PublishKitError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
   payload: ProjectMutation,
   success: Project,
@@ -2389,6 +2427,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
   WsProjectsWriteFileRpc,
+  WsProjectsReadBinaryFileRpc,
+  WsProjectsWriteBinaryFileRpc,
+  WsPublishReadKitRpc,
+  WsPublishWriteKitRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,

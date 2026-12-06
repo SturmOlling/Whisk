@@ -12,6 +12,7 @@ export function WritingSelectionToolbar({
   onFormat,
   onHighlight,
   onDiscuss,
+  onSaveMine,
   onDismiss,
 }: {
   selection: WritingSelection;
@@ -24,6 +25,7 @@ export function WritingSelectionToolbar({
   ) => void;
   onDismiss: () => void;
   onDiscuss: () => void;
+  onSaveMine?: (() => void) | undefined;
 }) {
   if (!selection.anchor) return null;
   return (
@@ -144,6 +146,11 @@ export function WritingSelectionToolbar({
                 >
                   <Quote size={16} />
                 </button>
+                {onSaveMine && (
+                  <button type="button" onClick={onSaveMine}>
+                    Save to Mine
+                  </button>
+                )}
               </>
             )}
             <button type="button" aria-label="Dismiss selection actions" onClick={onDismiss}>

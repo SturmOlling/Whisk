@@ -3,11 +3,14 @@ import { createWritingStore, writingContextProject, type WritingStore } from "./
 import { useWritingAssistant } from "./useWritingAssistant";
 import type { WritingAssistant } from "./WritingWorkspace";
 import { useWritingFiles, type WritingFolderActions } from "./useWritingFiles";
+import { useWritingKit } from "./useWritingKit";
+import type { PublishKitStore } from "./writing.kit";
 
 const Session = createContext<{
   store: WritingStore;
   assistant: WritingAssistant;
   folders: WritingFolderActions;
+  kit: PublishKitStore;
 } | null>(null);
 
 export function WritingSessionProvider({ children }: { children: ReactNode }) {
@@ -22,7 +25,8 @@ export function WritingSessionProvider({ children }: { children: ReactNode }) {
   const folder = writingContextProject(document, workspace.projects)?.folder;
   const assistant = useWritingAssistant(folder, document, store);
   const folders = useWritingFiles(store);
-  return <Session value={{ store, assistant, folders }}>{children}</Session>;
+  const kit = useWritingKit();
+  return <Session value={{ store, assistant, folders, kit }}>{children}</Session>;
 }
 
 export function useWritingSession() {

@@ -3,9 +3,11 @@ import {
   DEFAULT_LINKEDIN_POST,
   LINKEDIN_COMMENT_LIMIT,
   linkedInClipboard,
+  letterStyledText,
   linkedInPostText,
-  splitLinkedInFieldValue,
+  plainLetterText,
 } from "./writing.linkedin";
+import { resolveLinkedInPost } from "./writing.publish";
 import {
   decodeWritingDocument,
   documentMarkdown,
@@ -66,11 +68,28 @@ it("round-trips the post settings in document metadata and keeps art spacing", (
       ],
     },
   } as const;
+  // Fields from earlier builds load as the post's own text slots and render as before.
   const restored = decodeWritingDocument(JSON.stringify(document));
-  expect(restored).toEqual(document);
-  expect(linkedInPostText(restored, restored.linkedInPost!)).toBe(
-    "  /\\\n /__\\\nℂℍ 𝟛\n\nUpdate\n\n→ 𝙽𝚎𝚡𝚝",
+  expect(restored.linkedInPost!.fields).toEqual([]);
+  expect(restored.linkedInPost!.slots!.map((slot) => [slot.id, slot.template, slot.style])).toEqual(
+    [
+      ["header", "  /\\\n /__\\\n", "doubleStruck"],
+      ["footer", "→ ", "mono"],
+    ],
   );
+  expect(restored.linkedInPost!.slotText).toEqual({
+    header: "  /\\\n /__\\\nCH 3",
+    footer: "→ Next",
+  });
+  expect(
+    linkedInPostText(
+      restored,
+      restored.linkedInPost!,
+      resolveLinkedInPost(restored.linkedInPost!).around,
+    ),
+  ).toBe("  /\\\n /__\\\nℂℍ 𝟛\n\nUpdate\n\n→ 𝙽𝚎𝚡𝚝");
+  // Loading again changes nothing.
+  expect(decodeWritingDocument(JSON.stringify(restored))).toEqual(restored);
   expect(decodeWritingDocument(JSON.stringify(draft)).linkedInPost).toBeUndefined();
 });
 
@@ -117,21 +136,11 @@ it("copies one paragraph per line and protects blank lines with U+2800 in both f
   );
 });
 
-it("keeps a field's prefix when its text is edited in the post, and its text when the prefix is", () => {
-  const field = { decoration: "📌 ", text: "Notes 1" };
-  expect(splitLinkedInFieldValue(field, "📌 Notes 12")).toEqual({
-    decoration: "📌 ",
-    text: "Notes 12",
-  });
-  expect(splitLinkedInFieldValue(field, "📍 Notes 1")).toEqual({
-    decoration: "📍 ",
-    text: "Notes 1",
-  });
-  expect(splitLinkedInFieldValue(field, "Other")).toEqual({ decoration: "Other", text: "" });
-  expect(splitLinkedInFieldValue({ decoration: "", text: "" }, "New")).toEqual({
-    decoration: "",
-    text: "New",
-  });
+it("styles selected letters for LinkedIn and turns styled letters plain again", () => {
+  expect(letterStyledText("Bold 12, café #tag", "bold")).toBe("𝗕𝗼𝗹𝗱 𝟭𝟮, 𝗰𝗮𝗳é #tag");
+  expect(letterStyledText("𝗕𝗼𝗹𝗱 𝟭𝟮", "italic")).toBe("𝘉𝘰𝘭𝘥 12");
+  expect(letterStyledText("ℂℍ 𝟛 𝙽𝚎𝚡𝚝", "plain")).toBe("CH 3 Next");
+  expect(plainLetterText("(o_O) ▰▱ ┃")).toBe("(o_O) ▰▱ ┃");
 });
 
 it("stores the first comment exactly and rejects one over LinkedIn's comment limit", () => {

@@ -462,6 +462,10 @@ export const ProjectFileFailure = Schema.Literals([
   "path_not_file",
   "binary_file",
   "operation_failed",
+  // Binary files: not an allowed image or video, over the size cap, or already present.
+  "unsupported_type",
+  "too_large",
+  "already_exists",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
 
@@ -526,6 +530,50 @@ export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
+
+/** Images and clips for writing projects: what a LinkedIn post can carry. */
+export const PROJECT_BINARY_FILE_MAX_BYTES = 15 * 1024 * 1024;
+export const ProjectBinaryMimeType = Schema.Literals([
+  "image/png",
+  "image/gif",
+  "image/jpeg",
+  "image/webp",
+  "video/mp4",
+]);
+export type ProjectBinaryMimeType = typeof ProjectBinaryMimeType.Type;
+
+export const ProjectReadBinaryFileInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  // Workspace-relative only, unlike text reads.
+  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_READ_FILE_PATH_MAX_LENGTH)),
+  allowMissing: Schema.optional(Schema.Boolean),
+});
+export type ProjectReadBinaryFileInput = typeof ProjectReadBinaryFileInput.Type;
+
+export const ProjectReadBinaryFileResult = Schema.Struct({
+  relativePath: Schema.NonEmptyString,
+  exists: Schema.Boolean,
+  mimeType: Schema.optional(ProjectBinaryMimeType),
+  /** The file's bytes, base64-encoded; empty when the file is absent. */
+  base64: Schema.String,
+  byteLength: NonNegativeInt,
+});
+export type ProjectReadBinaryFileResult = typeof ProjectReadBinaryFileResult.Type;
+
+export const ProjectWriteBinaryFileInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
+  /** Base64 bytes. Writes only create: an existing file is never replaced. */
+  base64: Schema.String.check(Schema.isMaxLength(Math.ceil(PROJECT_BINARY_FILE_MAX_BYTES / 3) * 4)),
+});
+export type ProjectWriteBinaryFileInput = typeof ProjectWriteBinaryFileInput.Type;
+
+export const ProjectWriteBinaryFileResult = Schema.Struct({
+  relativePath: Schema.NonEmptyString,
+  mimeType: ProjectBinaryMimeType,
+  byteLength: NonNegativeInt,
+});
+export type ProjectWriteBinaryFileResult = typeof ProjectWriteBinaryFileResult.Type;
 
 export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,

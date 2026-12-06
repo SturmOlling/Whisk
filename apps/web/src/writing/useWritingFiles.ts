@@ -22,7 +22,7 @@ import { newProjectId } from "../lib/utils";
 import { readLocalApi } from "../localApi";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { createWritingFiles, type WritingFileApi, type WritingFiles } from "./writing.files";
-import type { WritingStore } from "./writing.logic";
+import type { WritingFolder, WritingStore } from "./writing.logic";
 
 function value<A, E>(result: AtomCommandResult<A, E>): A {
   if (result._tag === "Failure") {
@@ -126,8 +126,77 @@ const fileApi: WritingFileApi = {
   },
 };
 
+/** Images and clips in a project folder, as base64 over the wire. */
+export interface WritingImageApi {
+  read: (
+    folder: WritingFolder,
+    path: string,
+  ) => Promise<{ base64: string; mimeType: string } | null>;
+  write: (folder: WritingFolder, path: string, base64: string) => Promise<void>;
+}
+
+const IMAGE_FAILURES: Readonly<Record<string, string>> = {
+  too_large: "Images and clips can be at most 15 MB.",
+  unsupported_type: "Use a PNG, GIF, JPEG, WebP or MP4 file.",
+  already_exists: "A file with that name already exists in the project.",
+  workspace_path_outside_root: "Images must stay inside the project folder.",
+  resolved_path_outside_root: "Images must stay inside the project folder.",
+};
+
+function imageError(error: unknown): Error {
+  const failure =
+    typeof error === "object" && error !== null && "failure" in error ? String(error.failure) : "";
+  return new Error(
+    IMAGE_FAILURES[failure] ??
+      (error instanceof Error ? error.message : "The image could not be saved."),
+  );
+}
+
+const imageApi: WritingImageApi = {
+  async read(folder, path) {
+    try {
+      const result = value(
+        await runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.readBinaryFile,
+          {
+            environmentId: folder.environmentId,
+            input: { cwd: folder.path, relativePath: path, allowMissing: true },
+          },
+          { label: "Read writing image", reportFailure: false },
+        ),
+      );
+      return result.exists && result.mimeType
+        ? { base64: result.base64, mimeType: result.mimeType }
+        : null;
+    } catch (error) {
+      throw imageError(error);
+    }
+  },
+  async write(folder, path, base64) {
+    if (!readEnvironmentScope(folder.environmentId, AuthFilesystemWriteScope))
+      throw new Error("This connection cannot save files.");
+    try {
+      value(
+        await runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.writeBinaryFile,
+          {
+            environmentId: folder.environmentId,
+            input: { cwd: folder.path, relativePath: path, base64 },
+          },
+          { label: "Save writing image", reportFailure: false },
+        ),
+      );
+    } catch (error) {
+      throw imageError(error);
+    }
+  },
+};
+
 export interface WritingFolderActions {
   files: WritingFiles;
+  images?: WritingImageApi;
   environments: readonly { id: EnvironmentId; label: string }[];
   primaryId: EnvironmentId | null;
   browse: typeof browse;
@@ -188,6 +257,7 @@ export function useWritingFiles(store: WritingStore): WritingFolderActions {
   }, [files, isReady, localDesktop, primaryId, standalone, canRead, canWrite, canCreate]);
   return {
     files,
+    images: imageApi,
     primaryId,
     ...(localDesktop && primaryId
       ? {

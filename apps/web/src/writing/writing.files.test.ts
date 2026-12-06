@@ -357,3 +357,63 @@ it("keeps open drafts when a copied folder reuses project or document identities
   expect(store.getSnapshot().workspace).toBe(before);
   expect(write).not.toHaveBeenCalled();
 });
+
+it("carries browser series into the folder and keeps them as series files beside their posts", async () => {
+  const { store, files, disk, api, folder, attach } = fixture();
+  const projectId = store.getSnapshot().workspace.projects[0]!.id;
+  const id = store.getSnapshot().workspace.activeDocumentId;
+  const series = {
+    id: "launch",
+    projectId,
+    name: "Launch week",
+    formatId: "series-post",
+    total: 5,
+    current: 2,
+    images: { "2": "publish/launch-week/02-ab12.gif" },
+  };
+  store.update((state) => ({ ...state, series: [series] }));
+  store.updateDocument(id, (document) => ({
+    ...document,
+    title: "Launch 02",
+    linkedInPost: {
+      active: true,
+      includeTitle: false,
+      unicodeEmphasis: false,
+      fields: [],
+      seriesId: "launch",
+      episode: 2,
+      formatId: "series-post",
+    },
+  }));
+  // Save to folder carries the series along with the post.
+  await attach();
+  const folderProject = store.getSnapshot().workspace.documents[0]!.projectId;
+  expect(store.getSnapshot().workspace.series).toEqual([{ ...series, projectId: folderProject }]);
+  expect(JSON.parse(disk.get(".whisk/publish/series/launch.json")!)).toEqual({
+    version: 1,
+    series: { ...series, projectId: undefined },
+  });
+  expect(JSON.parse(disk.get(".whisk/project.json")!).series).toEqual(["launch"]);
+
+  // Edits to the series are saved like any other project change.
+  store.update((state) => ({
+    ...state,
+    series: state.series!.map((item) => ({ ...item, current: 3 })),
+  }));
+  await files.flush(folderProject);
+  expect(JSON.parse(disk.get(".whisk/publish/series/launch.json")!).series.current).toBe(3);
+  expect(files.getSnapshot()[folderProject]!.phase).toBe("saved");
+
+  // Another browser opening the folder finds the series.
+  const otherStorage = { getItem: () => null, setItem: () => {} };
+  const other = createWritingStore(otherStorage);
+  await createWritingFiles(other, api, otherStorage).open({
+    environmentId: folder.environmentId,
+    path: folder.path,
+    name: "Open",
+    create: false,
+  });
+  expect(other.getSnapshot().workspace.series).toEqual([
+    { ...series, current: 3, projectId: other.getSnapshot().workspace.projects.at(-1)!.id },
+  ]);
+});

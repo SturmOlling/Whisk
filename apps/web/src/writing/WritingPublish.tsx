@@ -31,16 +31,20 @@ import {
   LINKEDIN_FIELD_LENGTH,
   LINKEDIN_POST_LIMIT,
   linkedInClipboard,
-  linkedInFieldText,
-  splitLinkedInFieldValue,
-  type LinkedInPostField,
 } from "./writing.linkedin";
 import type { WritingPublishDestination } from "./writing.logic";
+import type { ResolvedLinkedInPost, ResolvedSlot } from "./writing.publish";
 
 export type LinkedInDevice = "phone" | "laptop" | "pure";
 export interface LinkedInProfile {
   readonly name: string;
   readonly headline: string;
+  readonly avatar?: string | undefined;
+}
+/** A series image loaded for the preview. */
+export interface LinkedInImage {
+  readonly url: string;
+  readonly mimeType: string;
 }
 
 /** LinkedIn's own font stack, so lines wrap where they wrap in the feed. */
@@ -49,6 +53,8 @@ const LINKEDIN_FONT =
 /** Text widths in LinkedIn's iPhone app on a 393pt screen: the post, and a comment bubble. */
 const PHONE_POST_WIDTH = 361;
 const PHONE_COMMENT_WIDTH = 303;
+/** The post's text width in LinkedIn's 555px desktop feed card. */
+const LAPTOP_POST_WIDTH = 523;
 const PHONE_SIZE = { width: 393, height: 852, bezel: 10 };
 const LAPTOP_PAGE_WIDTH = 1180;
 const LINKEDIN_PROFILE_FALLBACK = "Your name";
@@ -253,8 +259,13 @@ function markWrappedLines(mirror: HTMLElement) {
   }
 }
 
-/** How many phone lines each line takes, in LinkedIn's font at the phone's text width. */
-function phoneLineCounts(host: Element, lines: readonly string[], comment: boolean) {
+/** How many rendered lines each line takes, in LinkedIn's font at a text width. */
+function renderedLineCounts(
+  host: Element,
+  lines: readonly string[],
+  width: number,
+  comment: boolean,
+) {
   const box = host.ownerDocument.createElement("div");
   box.setAttribute("aria-hidden", "true");
   Object.assign(box.style, {
@@ -262,7 +273,7 @@ function phoneLineCounts(host: Element, lines: readonly string[], comment: boole
     visibility: "hidden",
     left: "-20000px",
     top: "0",
-    width: `${comment ? PHONE_COMMENT_WIDTH : PHONE_POST_WIDTH}px`,
+    width: `${width}px`,
     font: comment ? `13px/18px ${LINKEDIN_FONT}` : `14px/20px ${LINKEDIN_FONT}`,
     whiteSpace: "pre-wrap",
     overflowWrap: "break-word",
@@ -317,6 +328,7 @@ function LinkedInLines({
   readOnly = false,
   links = false,
   markWraps = false,
+  maxCharsPerLine,
   className,
   onChange,
 }: {
@@ -329,6 +341,8 @@ function LinkedInLines({
   readOnly?: boolean;
   links?: boolean;
   markWraps?: boolean;
+  /** Lines longer than this are marked, as the slot's style asks. */
+  maxCharsPerLine?: number;
   className?: string;
   onChange?: (value: string) => void;
 }) {
@@ -354,9 +368,15 @@ function LinkedInLines({
     <div className={`whisk-li-lines ${className ?? ""}`} data-li-text="">
       <div className="whisk-li-mirror" ref={mirrorRef} aria-hidden={!readOnly}>
         {text.split("\n").map((line, index) => (
-          // Lines have no identity beyond their position.
-          // oxlint-disable-next-line react/no-array-index-key
-          <div key={index} data-li-line="">
+          <div
+            // Lines have no identity beyond their position.
+            // oxlint-disable-next-line react/no-array-index-key
+            key={index}
+            data-li-line=""
+            data-too-long={
+              (maxCharsPerLine !== undefined && [...line].length > maxCharsPerLine) || undefined
+            }
+          >
             {line ? links ? linkedText(line) : line : <br />}
           </div>
         ))}
@@ -378,50 +398,105 @@ function LinkedInLines({
   );
 }
 
-export function LinkedInFieldLines({
-  fields,
+/**
+ * The post's slots around its body: first line, hook and text slots, edited in place. Editing a
+ * templated slot detaches it; "Reset to template" makes it follow the template again.
+ */
+export function LinkedInSlotLines({
+  parts,
   position,
   onChange,
+  onReset,
 }: {
-  fields: readonly LinkedInPostField[];
-  position: LinkedInPostField["position"];
-  onChange: (field: LinkedInPostField) => void;
+  parts: readonly ResolvedSlot[];
+  position: "before" | "after";
+  onChange: (part: ResolvedSlot, value: string) => void;
+  onReset: (part: ResolvedSlot) => void;
 }) {
-  const shown = fields.filter((field) => field.position === position);
-  if (!shown.length) return null;
+  if (!parts.length) return null;
   return (
     <div className="whisk-li-fields" data-position={position}>
-      {shown.map((field, index) => (
-        <LinkedInLines
-          key={field.id}
-          className="whisk-li-field"
-          label={field.label.trim() || `Field ${index + 1}`}
-          placeholder={field.label.trim() || "Field"}
-          value={field.decoration + field.text}
-          shown={linkedInFieldText(field)}
-          maxLength={LINKEDIN_FIELD_LENGTH * 2}
-          onChange={(value) => {
-            const next = splitLinkedInFieldValue(field, value);
-            if (
-              next.decoration.length <= LINKEDIN_FIELD_LENGTH &&
-              next.text.length <= LINKEDIN_FIELD_LENGTH
-            )
-              onChange({ ...field, ...next });
-          }}
-        />
+      {parts.map((part, index) => (
+        <div
+          key={part.slot.id}
+          className="whisk-li-slot"
+          data-kind={part.slot.kind}
+          // A first line runs straight into its hook, as one block.
+          data-joined={
+            (part.slot.kind === "hook" && parts[index - 1]?.slot.kind === "first-line") || undefined
+          }
+          data-detached={part.detached || undefined}
+          data-empty={!part.shown.trim() || undefined}
+        >
+          <LinkedInLines
+            label={part.slot.label.trim() || `Slot ${index + 1}`}
+            placeholder={part.slot.kind === "hook" ? part.rendered : part.slot.label}
+            value={part.text}
+            shown={part.shown}
+            maxLength={LINKEDIN_FIELD_LENGTH}
+            onChange={(value) => onChange(part, value)}
+          />
+          {part.detached && (
+            <button
+              type="button"
+              className="whisk-li-reset"
+              data-whisk-feature
+              onClick={() => onReset(part)}
+            >
+              <span aria-hidden="true">↺</span>
+              <span>Reset to template</span>
+            </button>
+          )}
+        </div>
       ))}
     </div>
   );
 }
 
-function Avatar({ small = false }: { small?: boolean }) {
-  return <span className="whisk-li-avatar" data-small={small || undefined} aria-hidden="true" />;
+/** The post's 4:5 image: the series image for this episode, or a placeholder until there is one. */
+export function LinkedInImageSlot({
+  image,
+  loaded,
+}: {
+  image: NonNullable<ResolvedLinkedInPost["image"]>;
+  loaded: LinkedInImage | null;
+}) {
+  return (
+    <figure
+      className="whisk-li-media"
+      aria-label={loaded ? "Post image" : "Image slot"}
+      data-empty={!loaded || undefined}
+    >
+      {loaded?.mimeType.startsWith("video/") ? (
+        <video src={loaded.url} muted loop autoPlay playsInline />
+      ) : loaded ? (
+        <img src={loaded.url} alt={image.caption || "Post image"} />
+      ) : (
+        <figcaption>
+          <Image size={22} aria-hidden="true" />
+          <span>{image.caption || "Image"}</span>
+          <small>4:5 · 1080×1350</small>
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
+function Avatar({ small = false, src }: { small?: boolean; src?: string | undefined }) {
+  return (
+    <span
+      className="whisk-li-avatar"
+      data-small={small || undefined}
+      aria-hidden="true"
+      style={src ? { backgroundImage: `url("${src}")` } : undefined}
+    />
+  );
 }
 
 export function LinkedInCardHead({ profile }: { profile: LinkedInProfile }) {
   return (
     <header className="whisk-li-head" aria-label="Post author">
-      <Avatar />
+      <Avatar src={profile.avatar} />
       <div className="whisk-li-who">
         <b>
           {profile.name || LINKEDIN_PROFILE_FALLBACK} <small>· You</small>
@@ -443,13 +518,19 @@ export function LinkedInCardFooter({
   comment,
   readOnly = false,
   markWraps = false,
+  maxCharsPerLine,
   onComment,
+  onResetComment,
 }: {
   profile: LinkedInProfile;
   comment: string;
   readOnly?: boolean;
   markWraps?: boolean;
+  /** The first-comment slot's limit: longer lines are marked like wrapped ones. */
+  maxCharsPerLine?: number | undefined;
   onComment?: (comment: string) => void;
+  /** Shown when the comment no longer follows its template. */
+  onResetComment?: (() => void) | undefined;
 }) {
   return (
     <footer className="whisk-li-footer">
@@ -474,16 +555,28 @@ export function LinkedInCardFooter({
       {(!readOnly || comment) && (
         <div className="whisk-li-comments">
           <div className="whisk-li-add" aria-hidden="true">
-            <Avatar small />
+            <Avatar small src={profile.avatar} />
             <div>Add a comment…</div>
           </div>
           <div className="whisk-li-sort" aria-hidden="true">
             Most relevant ▾
           </div>
           <div className="whisk-li-comment">
-            <Avatar small />
+            <Avatar small src={profile.avatar} />
             <div className="whisk-li-bubble">
-              <div className="whisk-li-pin">📌 Pinned</div>
+              <div className="whisk-li-pin">
+                📌 Pinned
+                {!readOnly && onResetComment && (
+                  <button
+                    type="button"
+                    className="whisk-li-reset-comment"
+                    data-whisk-feature
+                    onClick={onResetComment}
+                  >
+                    ↺ Reset to template
+                  </button>
+                )}
+              </div>
               <div className="whisk-li-name">
                 {profile.name || LINKEDIN_PROFILE_FALLBACK}
                 <em>Author</em>
@@ -497,6 +590,7 @@ export function LinkedInCardFooter({
                 readOnly={readOnly}
                 links
                 markWraps={markWraps}
+                {...(maxCharsPerLine ? { maxCharsPerLine } : {})}
                 {...(onComment ? { onChange: onComment } : {})}
               />
             </div>
@@ -507,31 +601,64 @@ export function LinkedInCardFooter({
   );
 }
 
-/** The post exactly as a reader meets it: three lines, then "…more". */
+/**
+ * The longest start of the text that fits in `lines` lines with "…more" after it, or null when
+ * the whole text fits. Measured in an element styled like the text.
+ */
+function clampWithMore(measure: HTMLElement, text: string, lines: number): string | null {
+  const lineHeight = Number.parseFloat(getComputedStyle(measure).lineHeight) || 20;
+  const limit = lines * lineHeight + 1;
+  const fits = (candidate: string, more: boolean) => {
+    measure.textContent = candidate;
+    if (more) {
+      const suffix = measure.ownerDocument.createElement("span");
+      suffix.textContent = "…more";
+      measure.append(suffix);
+    }
+    return measure.scrollHeight <= limit;
+  };
+  if (fits(text, false)) {
+    measure.textContent = "";
+    return null;
+  }
+  const characters = [...text];
+  let low = 0;
+  let high = characters.length;
+  const trimSpaces = (value: string) => value.replace(/[^\S\n]+$/, "");
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (fits(trimSpaces(characters.slice(0, middle).join("")), true)) low = middle;
+    else high = middle - 1;
+  }
+  measure.textContent = "";
+  return trimSpaces(characters.slice(0, low).join(""));
+}
+
+/** The post exactly as a reader meets it: three lines ending in "…more", then the rest. */
 export function LinkedInPureCard({
   profile,
   text,
   comment,
+  image,
+  loadedImage,
 }: {
   profile: LinkedInProfile;
   text: string;
   comment: string;
+  image?: ResolvedLinkedInPost["image"];
+  loadedImage?: LinkedInImage | null;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [clipped, setClipped] = useState(false);
-  const textRef = useRef<HTMLDivElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shows "…more" only when the collapsed text really hides lines
+  const [clamped, setClamped] = useState<string | null>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finds where "…more" cuts the text at the card's real width
   useLayoutEffect(() => {
-    const element = textRef.current;
-    if (!element || expanded) return;
-    const measure = () => setClipped(element.scrollHeight > element.clientHeight + 1);
-    measure();
-    return observeResize(element, measure);
-  }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- New text may fit in three lines or not.
-    text,
-    expanded,
-  ]);
+    const measure = measureRef.current;
+    if (!measure || expanded) return;
+    const update = () => setClamped(clampWithMore(measure, text, 3));
+    update();
+    return observeResize(measure, update);
+  }, [text, expanded]);
   return (
     <>
       <p className="whisk-li-pure-note">Exactly as a reader sees it. Click “…more”.</p>
@@ -541,22 +668,26 @@ export function LinkedInPureCard({
       >
         <LinkedInCardHead profile={profile} />
         <div className="whisk-li-pure-text">
-          <div ref={textRef} data-clamped={!expanded || undefined}>
-            {text}
-          </div>
-          {!expanded && clipped && (
-            <button type="button" className="whisk-li-more" onClick={() => setExpanded(true)}>
-              …more
-            </button>
+          <div className="whisk-li-pure-measure" ref={measureRef} aria-hidden="true" />
+          {!expanded && clamped !== null ? (
+            <div data-clamped="">
+              {clamped}
+              <button type="button" className="whisk-li-more" onClick={() => setExpanded(true)}>
+                …more
+              </button>
+            </div>
+          ) : (
+            <div>{text}</div>
           )}
         </div>
+        {image && <LinkedInImageSlot image={image} loaded={loadedImage ?? null} />}
         <LinkedInCardFooter profile={profile} comment={comment} readOnly />
       </article>
     </>
   );
 }
 
-export function LinkedInPhoneTop() {
+export function LinkedInPhoneTop({ avatar }: { avatar?: string | undefined } = {}) {
   return (
     <>
       <div className="whisk-li-ph-status" aria-hidden="true">
@@ -564,7 +695,7 @@ export function LinkedInPhoneTop() {
         <span>▂▄▆ ◔</span>
       </div>
       <div className="whisk-li-ph-top" aria-hidden="true">
-        <Avatar small />
+        <Avatar small src={avatar} />
         <div className="whisk-li-ph-search">
           <Search size={15} /> Search
         </div>
@@ -629,7 +760,10 @@ export function LinkedInLaptopLeft({ profile }: { profile: LinkedInProfile }) {
     <div className="whisk-li-left" aria-hidden="true">
       <div className="whisk-li-box whisk-li-profile">
         <div className="whisk-li-cover" />
-        <div className="whisk-li-profile-avatar" />
+        <div
+          className="whisk-li-profile-avatar"
+          style={profile.avatar ? { backgroundImage: `url("${profile.avatar}")` } : undefined}
+        />
         <div>
           <b>{profile.name || LINKEDIN_PROFILE_FALLBACK}</b>
           {profile.headline && <p>{profile.headline}</p>}
@@ -647,12 +781,12 @@ export function LinkedInLaptopLeft({ profile }: { profile: LinkedInProfile }) {
   );
 }
 
-export function LinkedInStartPost() {
+export function LinkedInStartPost({ avatar }: { avatar?: string | undefined } = {}) {
   return (
     <div aria-hidden="true">
       <div className="whisk-li-box whisk-li-start">
         <div>
-          <Avatar />
+          <Avatar src={avatar} />
           <span>Start a post</span>
         </div>
         <div className="whisk-li-start-options">
@@ -723,8 +857,117 @@ export function PublishPlaceholder({ title, children }: { title: string; childre
 
 type ShipCheck = { ok: boolean; text: string };
 
-function shipChecks(host: Element, post: string, comment: string, protect: boolean): ShipCheck[] {
+/** Where the post's lines fall on one device: rendered lines per text line, and the fold. */
+export interface LinkedInDeviceFacts {
+  /** Rendered lines each line of the post takes. */
+  readonly lineCounts: readonly number[];
+  /** Post lines (1-based) that wrap before "…more". */
+  readonly wrapsBeforeFold: readonly number[];
+  /** Post lines (1-based) whose start is above "…more" (the first three rendered lines). */
+  readonly linesAboveFold: number;
+}
+
+/**
+ * The measured facts the checks (and the editor) rely on: how the post renders on a phone and
+ * a laptop, where the hook sits, and which first-comment lines wrap on a phone or run long.
+ */
+export interface LinkedInRenderFacts {
+  readonly phone: LinkedInDeviceFacts;
+  readonly laptop: LinkedInDeviceFacts;
+  /** The hook's post lines (1-based, inclusive), or null when the post has none. */
+  readonly hook: { readonly label: string; readonly first: number; readonly last: number } | null;
+  readonly comment: readonly {
+    readonly line: number;
+    readonly characters: number;
+    readonly wrapsOnPhone: boolean;
+    readonly overMax: boolean;
+  }[];
+  readonly commentMax: number | undefined;
+}
+
+function deviceFacts(counts: readonly number[]): LinkedInDeviceFacts {
+  let rendered = 0;
+  let above = 0;
+  const wraps: number[] = [];
+  counts.forEach((count, index) => {
+    if (rendered < 3) {
+      above = index + 1;
+      if (count > 1) wraps.push(index + 1);
+    }
+    rendered += count;
+  });
+  return { lineCounts: counts, wrapsBeforeFold: wraps, linesAboveFold: above };
+}
+
+/** Where the hook is in the post: its own slot's text, or else the opening paragraph. */
+function hookLines(post: string, hook: string | null) {
+  if (!post.trim()) return null;
+  if (hook !== null) {
+    const index = hook.trim() ? post.indexOf(hook) : -1;
+    if (index === -1) return null;
+    const first = post.slice(0, index).split("\n").length;
+    return { label: "Hook", first, last: first + hook.split("\n").length - 1 };
+  }
+  const lines = post.split("\n");
+  const blank = lines.findIndex((line) => !line.trim());
+  return { label: "Opening", first: 1, last: blank === -1 ? lines.length : blank };
+}
+
+function measureLinkedInPost(
+  host: Element,
+  post: string,
+  comment: string,
+  options: { hook: string | null; commentMax?: number | undefined },
+): LinkedInRenderFacts {
+  const postLines = post ? post.split("\n") : [];
+  const commentLines = comment ? comment.split("\n") : [];
+  const commentCounts = renderedLineCounts(host, commentLines, PHONE_COMMENT_WIDTH, true);
+  return {
+    phone: deviceFacts(renderedLineCounts(host, postLines, PHONE_POST_WIDTH, false)),
+    laptop: deviceFacts(renderedLineCounts(host, postLines, LAPTOP_POST_WIDTH, false)),
+    hook: hookLines(post, options.hook),
+    comment: commentLines.map((line, index) => ({
+      line: index + 1,
+      characters: [...line].length,
+      wrapsOnPhone: (commentCounts[index] ?? 1) > 1,
+      overMax: options.commentMax !== undefined && [...line].length > options.commentMax,
+    })),
+    commentMax: options.commentMax,
+  };
+}
+
+function shipChecks(
+  facts: LinkedInRenderFacts,
+  post: string,
+  comment: string,
+  protect: boolean,
+  hookEmpty: boolean,
+): ShipCheck[] {
   const checks: ShipCheck[] = [];
+  if (hookEmpty) checks.push({ ok: false, text: "The hook is empty" });
+  if (facts.hook) {
+    const { label, first, last } = facts.hook;
+    for (const [device, name] of [
+      [facts.phone, "phone"],
+      [facts.laptop, "laptop"],
+    ] as const) {
+      // A hook line counts as above the fold only if it ends there, unwrapped past it.
+      let rendered = 0;
+      let below: number | null = null;
+      for (let line = 1; line <= last; line++) {
+        rendered += device.lineCounts[line - 1] ?? 1;
+        if (line >= first && rendered > 3 && below === null) below = line;
+      }
+      checks.push(
+        below === null
+          ? { ok: true, text: `${label} is above the fold on ${name}` }
+          : {
+              ok: false,
+              text: `${label} line ${below - first + 1} falls below “…more” on ${name}`,
+            },
+      );
+    }
+  }
   const over = post.length - LINKEDIN_POST_LIMIT;
   checks.push({
     ok: over <= 0,
@@ -733,29 +976,24 @@ function shipChecks(host: Element, post: string, comment: string, protect: boole
         ? `${post.length.toLocaleString("en")} / 3,000 characters, ${over.toLocaleString("en")} over`
         : `${post.length.toLocaleString("en")} / 3,000 characters`,
   });
-  const postLines = post.split("\n");
-  const postCounts = post ? phoneLineCounts(host, postLines, false) : [];
-  let rendered = 0;
-  const foldWraps: number[] = [];
-  postCounts.forEach((count, index) => {
-    if (rendered < 3 && count > 1) foldWraps.push(index + 1);
-    rendered += count;
-  });
-  if (foldWraps.length)
-    for (const line of foldWraps)
+  if (facts.phone.wrapsBeforeFold.length)
+    for (const line of facts.phone.wrapsBeforeFold)
       checks.push({ ok: false, text: `Post line ${line} wraps on phone before “…more”` });
   else if (post) checks.push({ ok: true, text: "No line before “…more” wraps on phone" });
   if (comment) {
-    const commentLines = comment.split("\n");
-    const wraps = phoneLineCounts(host, commentLines, true).flatMap((count, index) =>
-      count > 1 ? [index] : [],
-    );
-    for (const index of wraps)
+    const flagged = facts.comment.filter((line) => line.wrapsOnPhone || line.overMax);
+    for (const line of flagged)
       checks.push({
         ok: false,
-        text: `Comment line ${index + 1} wraps on phone (${[...commentLines[index]!].length} characters)`,
+        text: `Comment line ${line.line} ${line.wrapsOnPhone ? "wraps on phone" : "is too long"} (${line.characters} characters${facts.commentMax ? `, max ${facts.commentMax}` : ""})`,
       });
-    if (!wraps.length) checks.push({ ok: true, text: "Every comment line fits on phone" });
+    if (!flagged.length)
+      checks.push({
+        ok: true,
+        text: facts.commentMax
+          ? `Every comment line fits on phone and within ${facts.commentMax} characters`
+          : "Every comment line fits on phone",
+      });
   }
   const blanks = /\n[^\S\n]*\n/.test(post) || /\n[^\S\n]*\n/.test(comment);
   checks.push(
@@ -769,6 +1007,8 @@ function shipChecks(host: Element, post: string, comment: string, protect: boole
 export function PublishShip({
   post,
   comment,
+  hook,
+  commentMax,
   protect,
   includeTitle,
   onProtect,
@@ -776,6 +1016,9 @@ export function PublishShip({
 }: {
   post: string;
   comment: string;
+  /** The hook slot's text, or null when the post has no hook slot. */
+  hook: string | null;
+  commentMax: number | undefined;
   protect: boolean;
   includeTitle: boolean;
   onProtect: (protect: boolean) => void;
@@ -786,8 +1029,11 @@ export function PublishShip({
   const [status, setStatus] = useState("");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures how the post and comment wrap on a phone after the text renders
   useLayoutEffect(() => {
-    if (hostRef.current) setChecks(shipChecks(hostRef.current, post, comment, protect));
-  }, [post, comment, protect]);
+    const host = hostRef.current;
+    if (!host) return;
+    const facts = measureLinkedInPost(host, post, comment, { hook, commentMax });
+    setChecks(shipChecks(facts, post, comment, protect, hook !== null && !hook.trim()));
+  }, [post, comment, hook, commentMax, protect]);
   async function copy(text: string, what: "Post" | "First comment") {
     const { plain, html } = linkedInClipboard(text, protect);
     try {

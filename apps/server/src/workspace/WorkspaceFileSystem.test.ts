@@ -1005,4 +1005,185 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
   });
+
+  describe("binary files", () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3]);
+    const gif = Buffer.from("GIF89a\x01\x00\x01\x00", "latin1");
+    const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom0000", "latin1")]);
+
+    it.effect("creates images and clips, reads them back, and never replaces a file", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        for (const [relativePath, bytes, mimeType] of [
+          ["publish/series/01.png", png, "image/png"],
+          ["publish/series/02.GIF", gif, "image/gif"],
+          ["publish/series/03.mp4", mp4, "video/mp4"],
+        ] as const) {
+          const written = yield* files.writeBinaryFile({
+            cwd,
+            relativePath,
+            base64: bytes.toString("base64"),
+          });
+          expect(written).toMatchObject({ mimeType, byteLength: bytes.length });
+          const read = yield* files.readBinaryFile({ cwd, relativePath });
+          expect(read).toMatchObject({ exists: true, mimeType, byteLength: bytes.length });
+          expect(Buffer.from(read.base64, "base64").equals(bytes)).toBe(true);
+        }
+        const again = yield* files
+          .writeBinaryFile({
+            cwd,
+            relativePath: "publish/series/01.png",
+            base64: Buffer.concat([png, png]).toString("base64"),
+          })
+          .pipe(Effect.flip);
+        expect(again).toMatchObject({ reason: "already_exists" });
+        expect((yield* fs.readFile(path.join(cwd, "publish/series/01.png"))).length).toBe(
+          png.length,
+        );
+        expect(
+          (yield* fs.readDirectory(path.join(cwd, "publish/series"))).some((entry) =>
+            entry.startsWith(".whisk-save-"),
+          ),
+        ).toBe(false);
+        const missing = yield* files.readBinaryFile({
+          cwd,
+          relativePath: "publish/series/04.png",
+          allowMissing: true,
+        });
+        expect(missing).toMatchObject({ exists: false, base64: "" });
+      }),
+    );
+
+    it.effect("rejects files that are not images or clips, by name or by their bytes", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTempDir;
+        for (const [relativePath, bytes] of [
+          ["notes.txt", Buffer.from("hello")],
+          ["script.svg", Buffer.from("<svg onload='x'/>")],
+          ["fake.png", gif],
+          ["fake.gif", Buffer.from("#!/bin/sh\necho hi\n")],
+          ["fake.mp4", png],
+        ] as const) {
+          const error = yield* files
+            .writeBinaryFile({ cwd, relativePath, base64: bytes.toString("base64") })
+            .pipe(Effect.flip);
+          expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceUnsupportedFileError);
+          expect(error).toMatchObject({ reason: "unsupported_type" });
+        }
+        const garbled = yield* files
+          .writeBinaryFile({ cwd, relativePath: "odd.png", base64: "iVBO!!!" })
+          .pipe(Effect.flip);
+        expect(garbled).toMatchObject({ reason: "unsupported_type" });
+        expect(yield* fs.readDirectory(cwd)).toEqual([]);
+        yield* writeTextFile(cwd, "renamed.png", "plain text");
+        const read = yield* files
+          .readBinaryFile({ cwd, relativePath: "renamed.png" })
+          .pipe(Effect.flip);
+        expect(read).toMatchObject({ reason: "unsupported_type" });
+        const text = yield* files
+          .readBinaryFile({ cwd, relativePath: "notes.md" })
+          .pipe(Effect.flip);
+        expect(text).toMatchObject({ reason: "unsupported_type" });
+      }),
+    );
+
+    it.effect("caps binary files at 15 MB in both directions", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const large = Buffer.alloc(15 * 1024 * 1024 + 1);
+        png.copy(large);
+        const error = yield* files
+          .writeBinaryFile({ cwd, relativePath: "large.png", base64: large.toString("base64") })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ reason: "too_large" });
+        expect(yield* fs.readDirectory(cwd)).toEqual([]);
+        yield* fs.writeFile(path.join(cwd, "placed.png"), large);
+        const read = yield* files
+          .readBinaryFile({ cwd, relativePath: "placed.png" })
+          .pipe(Effect.flip);
+        expect(read).toMatchObject({ reason: "too_large" });
+        const fits = Buffer.alloc(15 * 1024 * 1024);
+        png.copy(fits);
+        yield* files.writeBinaryFile({
+          cwd,
+          relativePath: "fits.png",
+          base64: fits.toString("base64"),
+        });
+      }),
+    );
+
+    it.effect("keeps binary files inside a known workspace root", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const outsideDir = yield* makeTempDir;
+        const base64 = png.toString("base64");
+        for (const relativePath of [
+          "../escape.png",
+          " folder/../../escape.png",
+          path.join(outsideDir, "absolute.png"),
+          "~/home.png",
+        ]) {
+          const write = yield* files
+            .writeBinaryFile({ cwd, relativePath, base64 })
+            .pipe(Effect.flip);
+          expect(write).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
+          const read = yield* files
+            .readBinaryFile({ cwd, relativePath, allowMissing: true })
+            .pipe(Effect.flip);
+          expect(read).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
+        }
+        expect(yield* fileSystem.readDirectory(outsideDir)).toEqual([]);
+        const unknown = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: UNKNOWN_WORKSPACE_PREFIX,
+        });
+        const notKnown = yield* files
+          .writeBinaryFile({ cwd: unknown, relativePath: "image.png", base64 })
+          .pipe(Effect.flip);
+        expect(notKnown).toBeInstanceOf(KnownWorkspaces.UnknownWorkspaceError);
+        expect(yield* fileSystem.readDirectory(unknown)).toEqual([]);
+      }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "refuses binary reads and writes through links that leave the workspace",
+      () =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          const outsideDir = yield* makeTempDir;
+          yield* fileSystem.writeFile(path.join(outsideDir, "secret.png"), png);
+          yield* fileSystem.symlink(outsideDir, path.join(cwd, "linked-dir"));
+          yield* fileSystem.symlink(
+            path.join(outsideDir, "secret.png"),
+            path.join(cwd, "linked.png"),
+          );
+          const write = yield* files
+            .writeBinaryFile({
+              cwd,
+              relativePath: "linked-dir/new.png",
+              base64: png.toString("base64"),
+            })
+            .pipe(Effect.flip);
+          expect(write).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
+          expect(yield* fileSystem.readDirectory(outsideDir)).toEqual(["secret.png"]);
+          for (const relativePath of ["linked.png", "linked-dir/secret.png"]) {
+            const read = yield* files.readBinaryFile({ cwd, relativePath }).pipe(Effect.flip);
+            expect(read).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
+          }
+        }),
+    );
+  });
 });

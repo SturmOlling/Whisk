@@ -12,9 +12,11 @@ import {
   type WritingDocument,
   type WritingFolder,
   type WritingProject,
+  type WritingSeries,
   type WritingStore,
 } from "./writing.logic";
 import { documentFromMarkdown } from "./writing.format";
+import { LinkedInSeries } from "./writing.publish";
 
 export interface WritingFileApi {
   read: (folder: WritingFolder, path: string) => Promise<string | null>;
@@ -48,6 +50,19 @@ const decodeManifest = Schema.decodeSync(
           fileName: FileName,
         }),
       ),
+      // LinkedIn series stored in this project, by id. Older builds ignore it.
+      series: Schema.optional(Schema.Array(LinkedInSeries.fields.id)),
+    }),
+  ),
+);
+const decodeSeriesFile = Schema.decodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.Literal(1),
+      series: Schema.Struct({
+        ...LinkedInSeries.fields,
+        projectId: Schema.optional(Schema.String),
+      }),
     }),
   ),
 );
@@ -99,11 +114,20 @@ function digest(value: unknown) {
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 }
-function projectDigest(project: WritingProject, documents: readonly WritingDocument[]) {
+function projectDigest(
+  project: WritingProject,
+  documents: readonly WritingDocument[],
+  series: readonly WritingSeries[],
+) {
   return digest({
     project,
     documents: documents.filter((document) => shouldSave(project, document)),
+    // Projects without series keep the digest they had before series existed.
+    ...(series.length ? { series: series.map(({ projectId: _projectId, ...item }) => item) } : {}),
   });
+}
+function seriesPath(id: string) {
+  return `.whisk/publish/series/${encodeURIComponent(id)}.json`;
 }
 function shouldSave(project: WritingProject, document: WritingDocument) {
   return !project.standalone || hasWritingContent(document);
@@ -173,7 +197,11 @@ export function createWritingFiles(
     const workspace = store.getSnapshot().workspace;
     const project = workspace.projects.find((item) => item.id === id);
     return project
-      ? { project, documents: workspace.documents.filter((document) => document.projectId === id) }
+      ? {
+          project,
+          documents: workspace.documents.filter((document) => document.projectId === id),
+          series: (workspace.series ?? []).filter((item) => item.projectId === id),
+        }
       : null;
   };
 
@@ -187,6 +215,7 @@ export function createWritingFiles(
     const rawManifest = await read(MANIFEST);
     let project = fallback;
     const documents: WritingDocument[] = [];
+    const series: WritingSeries[] = [];
     if (rawManifest !== null) {
       const manifest = decodeManifest(rawManifest);
       if (
@@ -236,6 +265,14 @@ export function createWritingFiles(
         });
         documents.push(document);
       }
+      for (const id of new Set(manifest.series ?? [])) {
+        const raw = await read(seriesPath(id));
+        if (raw === null)
+          throw new Error("A series file is missing. Your browser copy is preserved.");
+        const decoded = decodeSeriesFile(raw).series;
+        if (decoded.id !== id) throw new Error("A series file has the wrong identity.");
+        series.push({ ...decoded, projectId: project.id });
+      }
     } else {
       for (const fileName of await api.list(folder)) {
         if (!/^[^/\\\0]+\.md$/i.test(fileName)) continue;
@@ -258,7 +295,7 @@ export function createWritingFiles(
         documents.push(document);
       }
     }
-    return { project, documents, hashes, existing: rawManifest !== null };
+    return { project, documents, series, hashes, existing: rawManifest !== null };
   };
 
   const persist = async (id: string) => {
@@ -290,7 +327,7 @@ export function createWritingFiles(
           ),
         }));
       }
-      const digest = projectDigest(project, allocated);
+      const digest = projectDigest(project, allocated, snapshot.series);
       if (digest === entry.saved) {
         report(id, "saved", "Saved to folder");
         return;
@@ -335,6 +372,13 @@ export function createWritingFiles(
           },
         );
       }
+      for (const item of snapshot.series) {
+        const { projectId: _projectId, ...stored } = item;
+        payloads.push({
+          path: seriesPath(item.id),
+          contents: JSON.stringify({ version: 1, series: stored }, null, 2),
+        });
+      }
       payloads.push({
         path: MANIFEST,
         contents: JSON.stringify(
@@ -346,6 +390,7 @@ export function createWritingFiles(
               id: document.id,
               fileName: document.fileName,
             })),
+            ...(snapshot.series.length ? { series: snapshot.series.map((item) => item.id) } : {}),
           },
           null,
           2,
@@ -383,7 +428,7 @@ export function createWritingFiles(
         !latest ||
         !latest.project.folder ||
         folderKey(latest.project.folder) !== key ||
-        projectDigest(latest.project, latest.documents) === digest
+        projectDigest(latest.project, latest.documents, latest.series) === digest
       ) {
         report(id, "saved", "Saved to folder");
         return;
@@ -414,8 +459,8 @@ export function createWritingFiles(
     if (paused || !active) return;
     for (const project of store.getSnapshot().workspace.projects) {
       if (!project.folder) continue;
-      const documents = snapshotProject(project.id)!.documents;
-      const digest = projectDigest(project, documents);
+      const snapshot = snapshotProject(project.id)!;
+      const digest = projectDigest(project, snapshot.documents, snapshot.series);
       if (
         cache[folderKey(project.folder)]?.saved === digest ||
         attempted.get(project.id) === digest
@@ -434,7 +479,11 @@ export function createWritingFiles(
     }
   };
 
-  const recover = (project: WritingProject, documents: readonly WritingDocument[]) => {
+  const recover = (
+    project: WritingProject,
+    documents: readonly WritingDocument[],
+    series: readonly WritingSeries[],
+  ) => {
     if (!documents.length) return;
     const id = randomUUID();
     quietUpdate((state) => ({
@@ -443,6 +492,14 @@ export function createWritingFiles(
         ...state.projects,
         { id, name: `${project.name} (recovered draft)`, folder: null },
       ],
+      ...(series.length
+        ? {
+            series: [
+              ...(state.series ?? []),
+              ...series.map((item) => ({ ...item, projectId: id })),
+            ],
+          }
+        : {}),
       documents: [
         ...state.documents,
         ...documents.map((document) => ({
@@ -457,6 +514,7 @@ export function createWritingFiles(
   const install = (
     project: WritingProject,
     documents: readonly WritingDocument[],
+    series: readonly WritingSeries[],
     replacingId?: string,
   ) => {
     const workspace = store.getSnapshot().workspace;
@@ -491,10 +549,21 @@ export function createWritingFiles(
       const kept = state.documents.filter(
         (document) => document.projectId !== project.id && document.projectId !== replacingId,
       );
+      const keptSeries = (state.series ?? []).filter(
+        (item) => item.projectId !== project.id && item.projectId !== replacingId,
+      );
       return {
         ...state,
         projects: [...projects, project],
         documents: [...kept, ...documents],
+        ...(state.series || series.length
+          ? {
+              series: [
+                ...keptSeries,
+                ...series.map((item) => ({ ...item, projectId: project.id })),
+              ],
+            }
+          : {}),
         activeDocumentId:
           previous?.projectId === project.id || previous?.projectId === replacingId || !previous
             ? (documents.find((document) => document.id === state.activeDocumentId)?.id ??
@@ -515,14 +584,14 @@ export function createWritingFiles(
       if (!loaded.documents.length && !loaded.existing && !snapshot.project.standalone)
         throw new Error("No document files were found. Your draft is preserved.");
       const latest = snapshotProject(id)!;
+      const latestDigest = projectDigest(latest.project, latest.documents, latest.series);
       if (
-        projectDigest(latest.project, latest.documents) !== cache[folderKey(folder)]?.saved &&
-        projectDigest(latest.project, latest.documents) !==
-          projectDigest(loaded.project, loaded.documents)
+        latestDigest !== cache[folderKey(folder)]?.saved &&
+        latestDigest !== projectDigest(loaded.project, loaded.documents, loaded.series)
       )
-        recover(latest.project, latest.documents);
+        recover(latest.project, latest.documents, latest.series);
       cache[folderKey(folder)] = {
-        saved: projectDigest(loaded.project, loaded.documents),
+        saved: projectDigest(loaded.project, loaded.documents, loaded.series),
         hashes: loaded.hashes,
       };
       const drafts = latest.documents.filter((document) => !shouldSave(latest.project, document));
@@ -532,7 +601,7 @@ export function createWritingFiles(
         store.getSnapshot().workspace.documents.every((document) => document.projectId === id)
       )
         documents.push(newWritingDocument(loaded.project.id));
-      install(loaded.project, documents, id);
+      install(loaded.project, documents, loaded.series, id);
       saveCache();
       report(loaded.project.id, "saved", "Saved to folder");
     } catch (error) {
@@ -584,7 +653,7 @@ export function createWritingFiles(
         if (!project.folder) continue;
         const snapshot = snapshotProject(project.id)!;
         const entry = cache[folderKey(project.folder)];
-        if (entry && entry.saved !== projectDigest(project, snapshot.documents))
+        if (entry && entry.saved !== projectDigest(project, snapshot.documents, snapshot.series))
           void flush(project.id);
         else void reload(project.id);
       }
@@ -645,12 +714,19 @@ export function createWritingFiles(
         }
       if (!documents.length && !input.keepSelection)
         documents.push(newWritingDocument(loaded.project.id));
+      // Series kept in the browser move into the folder with their posts.
+      const series = [...loaded.series];
+      if (previous)
+        for (const item of previous.series)
+          if (!series.some((existing) => existing.id === item.id)) series.push(item);
       cache[folderKey(folder)] = {
-        saved: loaded.existing ? projectDigest(loaded.project, loaded.documents) : "",
+        saved: loaded.existing
+          ? projectDigest(loaded.project, loaded.documents, loaded.series)
+          : "",
         hashes: loaded.hashes,
       };
       saveCache();
-      install(loaded.project, documents, previous?.project.id);
+      install(loaded.project, documents, series, previous?.project.id);
       if (!input.keepSelection)
         store.update((state) => ({ ...state, activeDocumentId: documents[0]!.id }));
       await flush(loaded.project.id);

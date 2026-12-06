@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import { EnvironmentId, MessageId, ModelSelection, ProjectId, ThreadId } from "@t3tools/contracts";
 import { LinkedInLetterStyle, LinkedInPost } from "./writing.linkedin";
+import { LinkedInSeries, migrateLinkedInFields } from "./writing.publish";
 
 const Text = Schema.String.check(Schema.isMaxLength(200_000));
 const ShortText = Schema.String.check(Schema.isMaxLength(2_000));
@@ -171,6 +172,8 @@ const Workspace = Schema.Struct({
   // LinkedIn's Publish tabs and device. Separate keys keep older builds able to read the workspace.
   publishTab: Schema.optional(PublishTab),
   publishDevice: Schema.optional(Schema.Literals(["phone", "laptop", "pure"])),
+  // LinkedIn series of browser-only projects; folder projects also keep theirs as files.
+  series: Schema.optional(Schema.Array(LinkedInSeries)),
   preferences: Schema.Struct({
     font: Font,
     fontSize: Schema.Number.check(Schema.isBetween({ minimum: 16, maximum: 32 })),
@@ -193,6 +196,7 @@ export type WritingRevision = typeof Revision.Type;
 export type WritingProject = typeof Project.Type;
 export type WritingFolder = typeof Folder.Type;
 export type WritingPublishTab = typeof PublishTab.Type;
+export type WritingSeries = LinkedInSeries;
 
 export const WRITING_STORAGE_KEY = "whisk:writing:v1";
 
@@ -327,13 +331,15 @@ export function decodeWritingWorkspace(raw: string): WritingWorkspaceState {
     view: stored.view === "outline" ? "sparse" : stored.view,
     includeOutline: stored.view === "outline" || stored.includeOutline,
     projects: stored.projects.map((project) => ({ ...project, folder: project.folder ?? null })),
-    documents: stored.documents.map((document) => ({
-      ...document,
-      annotations: document.annotations ?? [],
-      todos: document.todos ?? [],
-      blocks: document.blocks ?? plainWritingBlocks(document.text),
-      fileName: document.fileName ?? null,
-    })),
+    documents: stored.documents.map((document) =>
+      migrateWritingDocument({
+        ...document,
+        annotations: document.annotations ?? [],
+        todos: document.todos ?? [],
+        blocks: document.blocks ?? plainWritingBlocks(document.text),
+        fileName: document.fileName ?? null,
+      }),
+    ),
   };
   const projectIds = new Set(state.projects.map((project) => project.id));
   const documentIds = new Set(state.documents.map((document) => document.id));
@@ -350,6 +356,13 @@ export function decodeWritingWorkspace(raw: string): WritingWorkspaceState {
   return state;
 }
 
+/** Earlier LinkedIn fields load as the post's own text slots. */
+function migrateWritingDocument(document: WritingDocument): WritingDocument {
+  return document.linkedInPost?.fields.length
+    ? { ...document, linkedInPost: migrateLinkedInFields(document.linkedInPost) }
+    : document;
+}
+
 function invalidWritingDocument(document: WritingDocument): boolean {
   return (
     document.blocks.map((block) => block.text).join("\n") !== document.text ||
@@ -357,6 +370,9 @@ function invalidWritingDocument(document: WritingDocument): boolean {
     (document.linkedInPost !== undefined &&
       new Set(document.linkedInPost.fields.map((field) => field.id)).size !==
         document.linkedInPost.fields.length) ||
+    (document.linkedInPost?.slots !== undefined &&
+      new Set(document.linkedInPost.slots.map((slot) => slot.id)).size !==
+        document.linkedInPost.slots.length) ||
     (document.revisions !== undefined &&
       (new Set(document.revisions.map((revision) => revision.id)).size !==
         document.revisions.length ||
@@ -427,7 +443,7 @@ export function restoreWritingRevision(document: WritingDocument, id: string): W
 }
 
 export function decodeWritingDocument(raw: string): WritingDocument {
-  const document = decodeDocument(raw);
+  const document = migrateWritingDocument(decodeDocument(raw));
   if (invalidWritingDocument(document))
     throw new Error("Invalid document references or formatting.");
   return document;

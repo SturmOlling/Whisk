@@ -66,6 +66,96 @@ describe("writing persistence", () => {
     );
   });
 
+  it("loads a version-one draft with an earlier LinkedIn post: fields become text slots", () => {
+    // As an earlier build stored it: fields and a comment, no slots, series or Publish keys.
+    const fixture = {
+      version: 1,
+      projects: [{ id: "p", name: "My writing", folder: null, standalone: true }],
+      documents: [
+        {
+          id: "d",
+          projectId: "p",
+          title: "",
+          text: "The body",
+          context: "",
+          answers: {},
+          design: {
+            audience: "",
+            destination: "",
+            instructions: "",
+            layout: "editorial",
+            font: "serif",
+            accent: "#486556",
+          },
+          linkedInPost: {
+            active: true,
+            includeTitle: false,
+            unicodeEmphasis: false,
+            fields: [
+              {
+                id: "header",
+                label: "Series heading",
+                position: "before",
+                decoration: "📌 ",
+                text: "Notes 1",
+                style: "bold",
+              },
+            ],
+            firstComment: "┏━━ Links\n┗━━ end",
+          },
+          assistance: null,
+          updatedAt: "2026-11-01T00:00:00.000Z",
+          annotations: [],
+          todos: [],
+          blocks: [{ kind: "paragraph", text: "The body" }],
+          fileName: null,
+        },
+      ],
+      activeDocumentId: "d",
+      view: "designed",
+      includeOutline: false,
+      leftOpen: true,
+      rightPanel: null,
+      preferences: { font: "serif", fontSize: 20, paper: "#ffffff", ink: "#20251f" },
+    };
+    const store = createWritingStore(memoryStorage(JSON.stringify(fixture)));
+    expect(store.getSnapshot().error).toBeNull();
+    const post = store.getSnapshot().workspace.documents[0]!.linkedInPost!;
+    expect(post).toMatchObject({
+      fields: [],
+      firstComment: "┏━━ Links\n┗━━ end",
+      slots: [
+        {
+          id: "header",
+          kind: "text",
+          label: "Series heading",
+          template: "📌 ",
+          position: "before",
+          style: "bold",
+        },
+      ],
+      slotText: { header: "📌 Notes 1" },
+    });
+    expect(store.getSnapshot().workspace.series).toBeUndefined();
+    // A workspace written by this build, with series, loads again unchanged.
+    store.update((current) => ({
+      ...current,
+      series: [
+        {
+          id: "s",
+          projectId: "p",
+          name: "Notes",
+          formatId: "series-post",
+          total: 10,
+          current: 1,
+          images: {},
+        },
+      ],
+    }));
+    const raw = JSON.stringify(store.getSnapshot().workspace);
+    expect(decodeWritingWorkspace(raw)).toEqual(store.getSnapshot().workspace);
+  });
+
   it("restores each document and attributes a late suggestion to its original document", () => {
     const storage = memoryStorage();
     const store = createWritingStore(storage);

@@ -3,14 +3,20 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 
-import type {
-  FilesystemEntryMetadata,
-  FilesystemGetMetadataInput,
-  FilesystemGetMetadataResult,
-  ProjectReadFileInput,
-  ProjectReadFileResult,
-  ProjectWriteFileInput,
-  ProjectWriteFileResult,
+import {
+  PROJECT_BINARY_FILE_MAX_BYTES,
+  type FilesystemEntryMetadata,
+  type FilesystemGetMetadataInput,
+  type FilesystemGetMetadataResult,
+  type ProjectBinaryMimeType,
+  type ProjectReadBinaryFileInput,
+  type ProjectReadBinaryFileResult,
+  type ProjectReadFileInput,
+  type ProjectReadFileResult,
+  type ProjectWriteBinaryFileInput,
+  type ProjectWriteBinaryFileResult,
+  type ProjectWriteFileInput,
+  type ProjectWriteFileResult,
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -104,11 +110,29 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
   }
 }
 
+export class WorkspaceUnsupportedFileError extends Schema.TaggedError<WorkspaceUnsupportedFileError>()(
+  "WorkspaceUnsupportedFileError",
+  {
+    workspaceRoot: Schema.String,
+    relativePath: Schema.String,
+    reason: Schema.Literals(["unsupported_type", "too_large", "already_exists"]),
+  },
+) {
+  override get message(): string {
+    return this.reason === "too_large"
+      ? `Workspace file '${this.relativePath}' is larger than ${PROJECT_BINARY_FILE_MAX_BYTES / 1024 / 1024} MB.`
+      : this.reason === "already_exists"
+        ? `Workspace file '${this.relativePath}' already exists and is never replaced.`
+        : `Workspace file '${this.relativePath}' is not a PNG, GIF, JPEG, WebP or MP4 file.`;
+  }
+}
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
   WorkspacePathNotFileError,
   WorkspaceBinaryFileError,
+  WorkspaceUnsupportedFileError,
 ]);
 export type WorkspaceFileSystemError = typeof WorkspaceFileSystemError.Type;
 
@@ -134,8 +158,51 @@ export class WorkspaceFileSystem extends Context.Service<
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
+    /** Reads an image or clip inside a known workspace, by workspace-relative path only. */
+    readonly readBinaryFile: (
+      input: ProjectReadBinaryFileInput,
+    ) => Effect.Effect<
+      ProjectReadBinaryFileResult,
+      | WorkspaceFileSystemError
+      | WorkspacePaths.WorkspacePathOutsideRootError
+      | KnownWorkspaces.UnknownWorkspaceError
+    >;
+    /** Creates an image or clip inside a known workspace. It never replaces an existing file. */
+    readonly writeBinaryFile: (
+      input: ProjectWriteBinaryFileInput,
+    ) => Effect.Effect<
+      ProjectWriteBinaryFileResult,
+      | WorkspaceFileSystemError
+      | WorkspacePaths.WorkspacePathOutsideRootError
+      | KnownWorkspaces.UnknownWorkspaceError
+    >;
   }
 >()("t3/workspace/WorkspaceFileSystem") {}
+
+const BINARY_EXTENSIONS: Readonly<Record<string, ProjectBinaryMimeType>> = {
+  ".png": "image/png",
+  ".gif": "image/gif",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
+};
+
+/** The type both the name and the bytes agree on, or undefined. */
+function binaryFileType(fileName: string, bytes: Uint8Array): ProjectBinaryMimeType | undefined {
+  const byName = BINARY_EXTENSIONS[fileName.slice(fileName.lastIndexOf(".")).toLowerCase()];
+  if (!byName) return undefined;
+  // MP4 starts with a box whose type is "ftyp".
+  const byBytes =
+    bytes.length >= 12 &&
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+      ? "video/mp4"
+      : fileHeaderMimeType(bytes.subarray(0, 512));
+  return byBytes === byName ? byName : undefined;
+}
 
 const UTF8_BOM = "\uFEFF";
 
@@ -260,7 +327,7 @@ export const make = Effect.gen(function* () {
    * Windows signs in to its host with the user's NTLM credentials.
    */
   const resolveReadTarget = Effect.fn("WorkspaceFileSystem.resolveReadTarget")(function* (
-    input: ProjectReadFileInput,
+    input: Pick<ProjectReadFileInput, "cwd" | "relativePath" | "allowMissing">,
   ) {
     const requestedPath = input.relativePath;
     const hostPath =
@@ -507,7 +574,7 @@ export const make = Effect.gen(function* () {
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
-    input: ProjectWriteFileInput,
+    input: Pick<ProjectWriteFileInput, "cwd" | "relativePath">,
   ) {
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
@@ -685,7 +752,165 @@ export const make = Effect.gen(function* () {
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = (input) =>
     writeLock.withPermit(writeFileUnlocked(input));
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  // Binary paths are always workspace-relative: an image is read from the project, never the host.
+  const assertRelativeBinaryPath = (input: { cwd: string; relativePath: string }) =>
+    path.isAbsolute(input.relativePath) ||
+    /^~(?:[\\/]|$)/.test(input.relativePath) ||
+    isNetworkPath(input.relativePath)
+      ? Effect.fail(
+          new WorkspacePaths.WorkspacePathOutsideRootError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+          }),
+        )
+      : Effect.void;
+  const unsupportedFile = (
+    input: { cwd: string; relativePath: string },
+    reason: WorkspaceUnsupportedFileError["reason"],
+  ) =>
+    new WorkspaceUnsupportedFileError({
+      workspaceRoot: input.cwd,
+      relativePath: input.relativePath,
+      reason,
+    });
+
+  const readBinaryFile: WorkspaceFileSystem["Service"]["readBinaryFile"] = Effect.fn(
+    "WorkspaceFileSystem.readBinaryFile",
+  )(function* (input) {
+    yield* assertRelativeBinaryPath(input);
+    yield* knownWorkspaces.assertContains(input.cwd);
+    if (!BINARY_EXTENSIONS[path.extname(input.relativePath).toLowerCase()])
+      return yield* unsupportedFile(input, "unsupported_type");
+    const target = yield* resolveReadTarget(input);
+    const absent = {
+      relativePath: target.relativePath,
+      exists: false,
+      base64: "",
+      byteLength: 0,
+    };
+    const realTargetPath = target.realTargetPath;
+    if (realTargetPath === null) return absent;
+    if (yield* isServerInternalPath(realTargetPath)) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+    }
+    const read = yield* Effect.tryPromise({
+      try: async () => {
+        const handle = await NodeFSP.open(
+          realTargetPath,
+          NodeFS.constants.O_RDONLY |
+            (NodeFS.constants.O_NOFOLLOW ?? 0) |
+            (NodeFS.constants.O_NONBLOCK ?? 0),
+        ).catch((error: NodeJS.ErrnoException) => {
+          if (input.allowMissing && error.code === "ENOENT") return null;
+          throw error;
+        });
+        if (!handle) return { kind: "missing" } as const;
+        try {
+          const stat = await handle.stat();
+          if (!stat.isFile()) return { kind: "not-file" } as const;
+          if (stat.size > PROJECT_BINARY_FILE_MAX_BYTES) return { kind: "too-large" } as const;
+          const bytes = await handle.readFile();
+          return bytes.length > PROJECT_BINARY_FILE_MAX_BYTES
+            ? ({ kind: "too-large" } as const)
+            : ({ kind: "file", bytes } as const);
+        } finally {
+          await handle.close();
+        }
+      },
+      catch: (cause) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: realTargetPath,
+          operationPath: realTargetPath,
+          operation: "read",
+          cause,
+        }),
+    });
+    if (read.kind === "missing") return absent;
+    if (read.kind === "not-file")
+      return yield* new WorkspacePathNotFileError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+      });
+    if (read.kind === "too-large") return yield* unsupportedFile(input, "too_large");
+    const mimeType = binaryFileType(input.relativePath, read.bytes);
+    if (!mimeType) return yield* unsupportedFile(input, "unsupported_type");
+    return {
+      relativePath: target.relativePath,
+      exists: true,
+      mimeType,
+      base64: read.bytes.toString("base64"),
+      byteLength: read.bytes.length,
+    };
+  });
+
+  const writeBinaryFileUnlocked: WorkspaceFileSystem["Service"]["writeBinaryFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeBinaryFile",
+  )(function* (input) {
+    yield* assertRelativeBinaryPath(input);
+    yield* knownWorkspaces.assertContains(input.cwd);
+    // Node's decoder skips characters it does not know, so check the alphabet first.
+    if (input.base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(input.base64))
+      return yield* unsupportedFile(input, "unsupported_type");
+    const bytes = Buffer.from(input.base64, "base64");
+    if (bytes.length > PROJECT_BINARY_FILE_MAX_BYTES)
+      return yield* unsupportedFile(input, "too_large");
+    const mimeType = binaryFileType(input.relativePath, bytes);
+    if (!mimeType) return yield* unsupportedFile(input, "unsupported_type");
+    const target = yield* resolveWriteTarget(input);
+    const realTargetPath = target.realTargetPath;
+    const operationError = (operation: "make-directory" | "write-file", cause: unknown) =>
+      new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+        operationPath: realTargetPath,
+        operation,
+        cause,
+      });
+    yield* fileSystem
+      .makeDirectory(path.dirname(realTargetPath), { recursive: true })
+      .pipe(Effect.mapError((cause) => operationError("make-directory", cause)));
+    const created = yield* Effect.tryPromise({
+      // Written beside the target, then linked in: the file appears whole, and only if absent.
+      try: async () => {
+        const temporaryPath = path.join(
+          path.dirname(realTargetPath),
+          `.whisk-save-${NodeCrypto.randomUUID()}.tmp`,
+        );
+        try {
+          await NodeFSP.writeFile(temporaryPath, bytes, { flag: "wx", mode: 0o644 });
+          await NodeFSP.link(temporaryPath, realTargetPath);
+          return true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+          throw error;
+        } finally {
+          await NodeFSP.unlink(temporaryPath).catch(() => {});
+        }
+      },
+      catch: (cause) => operationError("write-file", cause),
+    });
+    if (!created) return yield* unsupportedFile(input, "already_exists");
+    yield* workspaceEntries.refresh(input.cwd);
+    return { relativePath: target.relativePath, mimeType, byteLength: bytes.length };
+  });
+
+  const writeBinaryFile: WorkspaceFileSystem["Service"]["writeBinaryFile"] = (input) =>
+    writeLock.withPermit(writeBinaryFileUnlocked(input));
+
+  return WorkspaceFileSystem.of({
+    getMetadata,
+    readFile,
+    writeFile,
+    readBinaryFile,
+    writeBinaryFile,
+  });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

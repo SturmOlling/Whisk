@@ -91,7 +91,7 @@ import {
   fitLinkedInStage,
   LinkedInCardFooter,
   LinkedInCardHead,
-  LinkedInFieldLines,
+  LinkedInImageSlot,
   LinkedInLaptopLeft,
   LinkedInLaptopNav,
   LinkedInLaptopRight,
@@ -99,6 +99,7 @@ import {
   LinkedInPhoneTop,
   LinkedInPureCard,
   LinkedInSkeletonPost,
+  LinkedInSlotLines,
   LinkedInStartPost,
   placeLinkedInFold,
   PublishDestinations,
@@ -107,12 +108,42 @@ import {
   PublishShip,
   PublishStageBar,
   type LinkedInDevice,
+  type LinkedInProfile,
 } from "./WritingPublish";
 import {
+  blankFormat,
+  PublishFormats,
+  PublishImages,
+  PublishSigns,
+  PublishStyle,
+  readImageFile,
+  useCachedImage,
+  useImageCache,
+} from "./WritingPublishTools";
+import {
   DEFAULT_LINKEDIN_POST,
+  LINKEDIN_FIELD_LENGTH,
+  LINKEDIN_MAX_EPISODE,
+  letterStyledText,
   linkedInPostText,
   type LinkedInPostSettings,
+  type LinkedInTextStyle,
 } from "./writing.linkedin";
+import { createPublishKitStore, type PublishKitStore } from "./writing.kit";
+import {
+  applyLinkedInFormat,
+  editLinkedInComment,
+  editLinkedInSlot,
+  linkedInFormatFromPost,
+  nextLinkedInPost,
+  normalizeSlots,
+  resetLinkedInSlot,
+  resolveLinkedInPost,
+  seriesSlug,
+  type LinkedInFace,
+  type LinkedInFormat,
+  type LinkedInSeries,
+} from "./writing.publish";
 import {
   LinkedInStyleOptions,
   WritingDesignPalette,
@@ -369,10 +400,12 @@ export function WritingWorkspace({
   assistant,
   store: suppliedStore,
   folders,
+  kit: suppliedKit,
 }: {
   assistant: WritingAssistant;
   store?: WritingStore;
   folders?: WritingFolderActions;
+  kit?: PublishKitStore;
 }) {
   const nativeTitlebarHeight = useNativeTitlebarHeight();
   const [store] = useState(
@@ -383,7 +416,16 @@ export function WritingWorkspace({
         setItem: (key, value) => window.localStorage.setItem(key, value),
       }),
   );
+  const [kitStore] = useState(
+    () =>
+      suppliedKit ??
+      createPublishKitStore({
+        getItem: (key) => window.localStorage.getItem(key),
+        setItem: (key, value) => window.localStorage.setItem(key, value),
+      }),
+  );
   const { workspace, error: saveError } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const { kit, status: kitStatus } = useSyncExternalStore(kitStore.subscribe, kitStore.getSnapshot);
   const document = workspace.documents.find((item) => item.id === workspace.activeDocumentId)!;
   const currentProject = workspace.projects.find((item) => item.id === document.projectId)!;
   const standaloneProject = workspace.projects.find((item) => item.standalone);
@@ -413,11 +455,30 @@ export function WritingWorkspace({
   const choosing = designed && (choosingDestination || destination === null);
   const linkedIn = designed && destination === "linkedin" ? document.linkedInPost : undefined;
   const rightOpen = designed ? choosing || designedPanel !== null : workspace.rightPanel !== null;
-  const postText = linkedIn ? linkedInPostText(document, linkedIn) : "";
+  const projectSeries = (workspace.series ?? []).filter(
+    (item) => item.projectId === currentProject.id,
+  );
+  const series = linkedIn?.seriesId
+    ? projectSeries.find((item) => item.id === linkedIn.seriesId)
+    : undefined;
+  const resolvedPost = linkedIn ? resolveLinkedInPost(linkedIn, series) : null;
+  const postText =
+    linkedIn && resolvedPost ? linkedInPostText(document, linkedIn, resolvedPost.around) : "";
+  const commentText = resolvedPost?.comment.text ?? "";
   const device: LinkedInDevice = workspace.publishDevice ?? "laptop";
   const publishTab: WritingPublishTab = workspace.publishTab ?? "ship";
-  const profile = workspace.preferences.linkedInProfile ?? { name: "", headline: "" };
+  const profile: LinkedInProfile =
+    kit.profile.name || kit.profile.headline || kit.profile.avatar
+      ? kit.profile
+      : (workspace.preferences.linkedInProfile ?? kit.profile);
   const protectBlankLines = workspace.preferences.protectBlankLines ?? true;
+  const projectFolder = currentProject.folder;
+  const imageApi = folders?.images;
+  const imageCache = useImageCache(
+    projectFolder && imageApi ? `${projectFolder.environmentId}:${projectFolder.path}` : null,
+    projectFolder && imageApi ? (path) => imageApi.read(projectFolder, path) : undefined,
+  );
+  const loadedPostImage = useCachedImage(imageCache, resolvedPost?.image?.path);
   const [highlightDrafts, setHighlightDrafts] = useState<
     ReadonlyArray<{ documentId: string; annotation: WritingAnnotation }>
   >([]);
@@ -557,11 +618,18 @@ export function WritingWorkspace({
       leftOpen: narrow || active ? false : state.leftOpen,
     }));
   };
-  const updateLinkedIn = (values: Partial<LinkedInPostSettings>) =>
-    store.updateDocument(document.id, (current) => ({
-      ...current,
-      linkedInPost: { ...(current.linkedInPost ?? DEFAULT_LINKEDIN_POST), ...values },
-    }));
+  const updateLinkedIn = (
+    change:
+      | Partial<LinkedInPostSettings>
+      | ((current: LinkedInPostSettings) => LinkedInPostSettings),
+  ) =>
+    store.updateDocument(document.id, (current) => {
+      const base = current.linkedInPost ?? DEFAULT_LINKEDIN_POST;
+      return {
+        ...current,
+        linkedInPost: typeof change === "function" ? change(base) : { ...base, ...change },
+      };
+    });
   const setPublishTab = (tab: WritingPublishTab) => {
     if (tab !== publishTab)
       appRef.current?.querySelector("[data-publish] > .whisk-pane-body")?.scrollTo(0, 0);
@@ -579,6 +647,221 @@ export function WritingWorkspace({
       return;
     }
     editorRef.current?.insertText(sign);
+  };
+  const applyLetterStyle = (style: LinkedInTextStyle) => {
+    const target = signTarget.current;
+    if (
+      linkedIn &&
+      target?.isConnected &&
+      !target.readOnly &&
+      target.selectionStart !== target.selectionEnd
+    ) {
+      const start = target.selectionStart;
+      const end = target.selectionEnd;
+      const styled = letterStyledText(target.value.slice(start, end), style);
+      target.focus();
+      if (!window.document.execCommand("insertText", false, styled)) {
+        target.setRangeText(styled, start, end, "select");
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      return;
+    }
+    editorRef.current?.setLinkedInStyle(style);
+  };
+  const saveSelectionToMine = () => {
+    if (!pendingSelection) return;
+    const text = document.text
+      .slice(pendingSelection.start, pendingSelection.end)
+      .trim()
+      .slice(0, LINKEDIN_FIELD_LENGTH);
+    if (!text) return;
+    kitStore.update((current) => ({
+      ...current,
+      signs: [{ id: randomUUID(), label: "", text }, ...current.signs].slice(0, 200),
+    }));
+    setSelection(null);
+  };
+  const updateSeries = (id: string, change: (item: LinkedInSeries) => LinkedInSeries) =>
+    store.update((state) => ({
+      ...state,
+      series: (state.series ?? []).map((item) => (item.id === id ? change(item) : item)),
+    }));
+  const applyFormat = (format: LinkedInFormat) => {
+    if (!linkedIn) return;
+    if (format.kind === "series") {
+      const existing = projectSeries.findLast((item) => item.formatId === format.id);
+      if (existing) {
+        const occupied = workspace.documents.some(
+          (item) =>
+            item.id !== document.id &&
+            item.projectId === currentProject.id &&
+            item.linkedInPost?.seriesId === existing.id &&
+            item.linkedInPost.episode === existing.current,
+        );
+        const episode =
+          linkedIn.seriesId === existing.id && linkedIn.episode !== undefined
+            ? linkedIn.episode
+            : occupied
+              ? Math.min(LINKEDIN_MAX_EPISODE, existing.current + 1)
+              : Math.max(1, existing.current);
+        store.update((state) => ({
+          ...state,
+          series: (state.series ?? []).map((item) =>
+            item.id === existing.id ? { ...item, current: Math.max(item.current, episode) } : item,
+          ),
+          documents: state.documents.map((item) =>
+            item.id === document.id
+              ? {
+                  ...item,
+                  linkedInPost: applyLinkedInFormat(
+                    item.linkedInPost ?? DEFAULT_LINKEDIN_POST,
+                    format,
+                    { seriesId: existing.id, episode },
+                  ),
+                }
+              : item,
+          ),
+        }));
+      } else {
+        const created: LinkedInSeries = {
+          id: randomUUID(),
+          projectId: currentProject.id,
+          name: format.name.trim() || "Untitled series",
+          formatId: format.id,
+          total: 10,
+          current: 1,
+          images: {},
+        };
+        store.update((state) => ({
+          ...state,
+          series: [...(state.series ?? []), created],
+          documents: state.documents.map((item) =>
+            item.id === document.id
+              ? {
+                  ...item,
+                  linkedInPost: applyLinkedInFormat(
+                    item.linkedInPost ?? DEFAULT_LINKEDIN_POST,
+                    format,
+                    { seriesId: created.id, episode: 1 },
+                  ),
+                }
+              : item,
+          ),
+        }));
+      }
+      return;
+    }
+    const alreadyApplied = linkedIn.formatId === format.id;
+    updateLinkedIn((current) => applyLinkedInFormat(current, format));
+    if (!alreadyApplied)
+      kitStore.update((current) => ({
+        ...current,
+        formats: current.formats.map((item) =>
+          item.id === format.id
+            ? { ...item, uses: Math.min(LINKEDIN_MAX_EPISODE, (item.uses ?? 0) + 1) }
+            : item,
+        ),
+      }));
+  };
+  const startNextSeriesPost = () => {
+    if (!linkedIn || !series) return;
+    const format = kit.formats.find((item) => item.id === linkedIn.formatId);
+    const nextPost = nextLinkedInPost(linkedIn, format);
+    const nextEpisode = nextPost.episode ?? 1;
+    setSelection(null);
+    store.update((state) => {
+      const nextDoc = {
+        ...newWritingDocument(document.projectId),
+        contextProjectId: document.contextProjectId,
+        publishDestination: "linkedin" as const,
+        linkedInPost: nextPost,
+      };
+      return {
+        ...state,
+        series: (state.series ?? []).map((item) =>
+          item.id === series.id ? { ...item, current: Math.max(item.current, nextEpisode) } : item,
+        ),
+        documents: [...state.documents, nextDoc],
+        activeDocumentId: nextDoc.id,
+        view: "designed",
+      };
+    });
+  };
+  const editFormat = (id: string, format: LinkedInFormat | null) => {
+    kitStore.update((current) => ({
+      ...current,
+      formats: format
+        ? current.formats.map((item) => (item.id === id ? format : item))
+        : current.formats.filter((item) => item.id !== id),
+    }));
+    if (format && linkedIn?.formatId === id)
+      updateLinkedIn((current) => ({ ...current, slots: normalizeSlots(format.slots) }));
+  };
+  const savePostAsFormat = (name: string, kind: LinkedInFormat["kind"]) => {
+    if (!linkedIn) return "";
+    const created = linkedInFormatFromPost(linkedIn, name, kind);
+    kitStore.update((current) => ({ ...current, formats: [...current.formats, created] }));
+    if (kind === "series") {
+      const episode = Math.max(1, linkedIn.episode ?? 1);
+      const createdSeries: LinkedInSeries = {
+        id: randomUUID(),
+        projectId: currentProject.id,
+        name: created.name,
+        formatId: created.id,
+        total: 10,
+        current: episode,
+        images: {},
+      };
+      store.update((state) => ({
+        ...state,
+        series: [...(state.series ?? []), createdSeries],
+        documents: state.documents.map((item) =>
+          item.id === document.id
+            ? {
+                ...item,
+                linkedInPost: applyLinkedInFormat(
+                  item.linkedInPost ?? DEFAULT_LINKEDIN_POST,
+                  created,
+                  { seriesId: createdSeries.id, episode },
+                ),
+              }
+            : item,
+        ),
+      }));
+    } else {
+      updateLinkedIn((current) => applyLinkedInFormat(current, created));
+    }
+    return created.id;
+  };
+  const addFace = (face: LinkedInFace) =>
+    kitStore.update((current) => ({
+      ...current,
+      faces: current.faces.some((item) => item.glyph === face.glyph)
+        ? current.faces.map((item) => (item.glyph === face.glyph ? face : item))
+        : [...current.faces, face],
+    }));
+  const uploadSeriesImage = async (file: File) => {
+    if (!currentProject.folder || !folders?.images || !series || linkedIn?.episode === undefined)
+      throw new Error("Save the project to a folder to add images.");
+    const { extension, base64 } = await readImageFile(file);
+    const episodeKey = String(linkedIn.episode);
+    const path = `publish/${seriesSlug(series)}/${episodeKey.padStart(2, "0")}-${randomUUID().slice(0, 8)}.${extension}`;
+    await folders.images.write(currentProject.folder, path, base64);
+    imageCache?.put(path, { url: URL.createObjectURL(file), mimeType: file.type });
+    updateSeries(series.id, (current) => ({
+      ...current,
+      images: { ...current.images, [episodeKey]: path },
+    }));
+  };
+  const removeSeriesImage = () => {
+    if (!series || linkedIn?.episode === undefined) return;
+    const episodeKey = String(linkedIn.episode);
+    updateSeries(series.id, (current) => ({
+      ...current,
+      images: Object.fromEntries(
+        Object.entries(current.images).filter(([key]) => key !== episodeKey),
+      ),
+    }));
   };
   const updateDesign = (values: Partial<WritingDocument["design"]>) =>
     store.updateDocument(document.id, (current) => ({
@@ -988,17 +1271,6 @@ export function WritingWorkspace({
       onAgent={agentHighlight}
     />
   );
-  const setProfile = (values: Partial<typeof profile>) =>
-    store.update((state) => ({
-      ...state,
-      preferences: {
-        ...state.preferences,
-        linkedInProfile: {
-          ...(state.preferences.linkedInProfile ?? { name: "", headline: "" }),
-          ...values,
-        },
-      },
-    }));
   const publishTabs = [
     ["editor", "Editor"],
     ["formats", "Formats"],
@@ -1360,7 +1632,7 @@ export function WritingWorkspace({
                 stageRefs.current.frame = element;
               }}
             >
-              {linkedIn && device === "phone" && <LinkedInPhoneTop />}
+              {linkedIn && device === "phone" && <LinkedInPhoneTop avatar={profile.avatar} />}
               <div
                 className={linkedIn ? "whisk-li-scroll" : "whisk-li-pass"}
                 ref={(element) => {
@@ -1377,7 +1649,9 @@ export function WritingWorkspace({
                   <div className={linkedIn ? "whisk-li-cols" : "whisk-li-pass"}>
                     {linkedIn && device === "laptop" && <LinkedInLaptopLeft profile={profile} />}
                     <div className={linkedIn ? "whisk-li-center" : "whisk-li-pass"}>
-                      {linkedIn && device === "laptop" && <LinkedInStartPost />}
+                      {linkedIn && device === "laptop" && (
+                        <LinkedInStartPost avatar={profile.avatar} />
+                      )}
                       <article
                         className={linkedIn ? "whisk-page whisk-li-card" : "whisk-page"}
                         aria-label={linkedIn ? "LinkedIn post preview" : undefined}
@@ -1392,16 +1666,17 @@ export function WritingWorkspace({
                         }}
                       >
                         {linkedIn && <LinkedInCardHead profile={profile} />}
-                        {linkedIn && (
-                          <LinkedInFieldLines
-                            fields={linkedIn.fields}
+                        {linkedIn && resolvedPost && (
+                          <LinkedInSlotLines
+                            parts={resolvedPost.before}
                             position="before"
-                            onChange={(field) =>
-                              updateLinkedIn({
-                                fields: linkedIn.fields.map((item) =>
-                                  item.id === field.id ? field : item,
-                                ),
-                              })
+                            onChange={(part, value) =>
+                              updateLinkedIn((current) =>
+                                editLinkedInSlot(current, part.slot.id, value, part.rendered),
+                              )
+                            }
+                            onReset={(part) =>
+                              updateLinkedIn((current) => resetLinkedInSlot(current, part.slot.id))
                             }
                           />
                         )}
@@ -1437,16 +1712,17 @@ export function WritingWorkspace({
                             if (!featureHovered.current) setChromeVisible(false);
                           }}
                         />
-                        {linkedIn && (
-                          <LinkedInFieldLines
-                            fields={linkedIn.fields}
+                        {linkedIn && resolvedPost && (
+                          <LinkedInSlotLines
+                            parts={resolvedPost.after}
                             position="after"
-                            onChange={(field) =>
-                              updateLinkedIn({
-                                fields: linkedIn.fields.map((item) =>
-                                  item.id === field.id ? field : item,
-                                ),
-                              })
+                            onChange={(part, value) =>
+                              updateLinkedIn((current) =>
+                                editLinkedInSlot(current, part.slot.id, value, part.rendered),
+                              )
+                            }
+                            onReset={(part) =>
+                              updateLinkedIn((current) => resetLinkedInSlot(current, part.slot.id))
                             }
                           />
                         )}
@@ -1455,12 +1731,28 @@ export function WritingWorkspace({
                             <span>“…more” cuts here</span>
                           </div>
                         )}
-                        {linkedIn && (
+                        {linkedIn && resolvedPost?.image && (
+                          <LinkedInImageSlot image={resolvedPost.image} loaded={loadedPostImage} />
+                        )}
+                        {linkedIn && resolvedPost && (
                           <LinkedInCardFooter
                             profile={profile}
-                            comment={linkedIn.firstComment ?? ""}
+                            comment={commentText}
                             markWraps
-                            onComment={(firstComment) => updateLinkedIn({ firstComment })}
+                            maxCharsPerLine={resolvedPost.comment.slot?.maxCharsPerLine}
+                            onComment={(value) =>
+                              updateLinkedIn((current) =>
+                                editLinkedInComment(current, value, resolvedPost.comment.rendered),
+                              )
+                            }
+                            onResetComment={
+                              resolvedPost.comment.detached && resolvedPost.comment.slot
+                                ? () =>
+                                    updateLinkedIn((current) =>
+                                      resetLinkedInSlot(current, resolvedPost.comment.slot!.id),
+                                    )
+                                : undefined
+                            }
                           />
                         )}
                         {workspace.view === "review" && (
@@ -1477,7 +1769,9 @@ export function WritingWorkspace({
                         <LinkedInPureCard
                           profile={profile}
                           text={postText}
-                          comment={linkedIn.firstComment ?? ""}
+                          comment={commentText}
+                          image={resolvedPost?.image}
+                          loadedImage={loadedPostImage}
                         />
                       )}
                       {linkedIn && document.assistance?.outline.length ? (
@@ -1566,6 +1860,7 @@ export function WritingWorkspace({
               setSelection(null);
               store.update((state) => ({ ...state, rightPanel: "conversation" }));
             }}
+            onSaveMine={linkedIn ? saveSelectionToMine : undefined}
             onDismiss={() => setSelection(null)}
           />
         )}
@@ -1616,92 +1911,91 @@ export function WritingWorkspace({
                 phone and laptop, and suggests changes for you to apply.
               </PublishPlaceholder>
             ) : publishTab === "formats" ? (
-              <>
-                <PublishPlaceholder title="Formats">
-                  Formats and series: a recurring first line, hook and first comment, filled in for
-                  each new post.
-                </PublishPlaceholder>
-                {linkedIn.fields.length > 0 && (
-                  <section className="whisk-publish-section" aria-label="Post fields">
-                    <h4>Post fields</h4>
-                    <p className="whisk-panel-hint">
-                      This post has fields around its text. Edit them in the post.
-                    </p>
-                    <button
-                      type="button"
-                      className="whisk-publish-button"
-                      onClick={() =>
-                        addDocument(contextProject?.id ?? null, {
-                          ...linkedIn,
-                          fields: linkedIn.fields.map((field) => ({ ...field, text: "" })),
-                        })
-                      }
-                    >
-                      New post with these fields
-                    </button>
-                  </section>
-                )}
-              </>
+              <PublishFormats
+                kit={kit}
+                post={linkedIn}
+                series={series}
+                allSeries={projectSeries}
+                onApply={applyFormat}
+                onNext={startNextSeriesPost}
+                onFace={(face) =>
+                  updateLinkedIn((current) => {
+                    const { face: _previous, ...rest } = current;
+                    return face === undefined ? rest : { ...rest, face };
+                  })
+                }
+                onAddFace={addFace}
+                onSeries={(values) => {
+                  if (series) updateSeries(series.id, (current) => ({ ...current, ...values }));
+                }}
+                onFormat={editFormat}
+                onNewFormat={() => {
+                  const created = blankFormat();
+                  kitStore.update((current) => ({
+                    ...current,
+                    formats: [...current.formats, created],
+                  }));
+                  return created.id;
+                }}
+                onSaveAsFormat={savePostAsFormat}
+              />
             ) : publishTab === "signs" ? (
-              <div className="whisk-design-style-panel">
-                <section aria-label="Letters">
-                  <h3>Letters</h3>
-                  <p className="whisk-panel-hint">
-                    Select text in the post to style it, or choose a style before typing.
-                  </p>
-                  <LinkedInStyleOptions
-                    label="Draft styles"
-                    onChange={(style) => editorRef.current?.setLinkedInStyle(style)}
-                  />
-                  <label className="whisk-design-check">
-                    <input
-                      type="checkbox"
-                      checked={linkedIn.unicodeEmphasis}
-                      onChange={(event) =>
-                        updateLinkedIn({ unicodeEmphasis: event.target.checked })
-                      }
-                    />
-                    Convert existing bold and italic on copy
-                  </label>
-                  <p className="whisk-panel-hint">
-                    LinkedIn styles use Unicode letters. Screen readers and search may handle those
-                    letters differently.
-                  </p>
-                </section>
-                <WritingDesignPalette onInsert={insertSign} />
-              </div>
+              <PublishSigns
+                mine={kit.signs}
+                letters={
+                  <div className="whisk-design-style-panel">
+                    <p className="whisk-panel-hint">
+                      Select text in the post to style it, or choose a style before typing.
+                    </p>
+                    <LinkedInStyleOptions label="Draft styles" onChange={applyLetterStyle} />
+                    <label className="whisk-design-check">
+                      <input
+                        type="checkbox"
+                        checked={linkedIn.unicodeEmphasis}
+                        onChange={(event) =>
+                          updateLinkedIn({ unicodeEmphasis: event.target.checked })
+                        }
+                      />
+                      Convert existing bold and italic on copy
+                    </label>
+                    <p className="whisk-panel-hint">
+                      LinkedIn styles use Unicode letters. Screen readers and search may handle
+                      those letters differently.
+                    </p>
+                  </div>
+                }
+                onInsert={insertSign}
+                onRemoveMine={(id) =>
+                  kitStore.update((current) => ({
+                    ...current,
+                    signs: current.signs.filter((item) => item.id !== id),
+                  }))
+                }
+              />
             ) : publishTab === "images" ? (
-              <PublishPlaceholder title="Images">
-                Series images, one per post, shown in the post’s image slot. 4:5 · 1080×1350 fills
-                the phone feed.
-              </PublishPlaceholder>
+              <PublishImages
+                series={series}
+                episode={linkedIn.episode}
+                folder={Boolean(currentProject.folder && folders?.images)}
+                imageCache={imageCache}
+                onUpload={uploadSeriesImage}
+                onRemove={removeSeriesImage}
+              />
             ) : publishTab === "style" ? (
-              <>
-                <section className="whisk-publish-section" aria-label="Profile">
-                  <h4>Profile · shown in the preview</h4>
-                  <label className="whisk-field">
-                    <span>Name</span>
-                    <input
-                      placeholder="Your name"
-                      maxLength={2_000}
-                      value={profile.name}
-                      onChange={(event) => setProfile({ name: event.target.value })}
-                    />
-                  </label>
-                  <label className="whisk-field">
-                    <span>Headline</span>
-                    <input
-                      placeholder="What you do, as on your profile"
-                      maxLength={2_000}
-                      value={profile.headline}
-                      onChange={(event) => setProfile({ headline: event.target.value })}
-                    />
-                  </label>
-                </section>
-                <PublishPlaceholder title="House style">
-                  One description of how your posts look and sound, read by you and the editor.
-                </PublishPlaceholder>
-              </>
+              <PublishStyle
+                kit={kit}
+                status={kitStatus}
+                onKit={kitStore.update}
+                onImport={(raw) => kitStore.importJson(raw)}
+                onExport={() =>
+                  download(kitStore.exportJson(), "whisk-linkedin-kit.json", "application/json")
+                }
+                onRestore={() => kitStore.restoreRecovered()}
+                onDismissNotice={() => kitStore.dismissNotice()}
+                onReload={() => {
+                  void kitStore.reload();
+                }}
+              />
             ) : publishTab === "context" ? (
               contextPanel
             ) : publishTab === "todos" ? (
@@ -1709,7 +2003,9 @@ export function WritingWorkspace({
             ) : (
               <PublishShip
                 post={postText}
-                comment={linkedIn.firstComment ?? ""}
+                comment={commentText}
+                hook={resolvedPost?.hook ? resolvedPost.hook.shown : null}
+                commentMax={resolvedPost?.comment.slot?.maxCharsPerLine}
                 protect={protectBlankLines}
                 includeTitle={linkedIn.includeTitle}
                 onIncludeTitle={(includeTitle) => updateLinkedIn({ includeTitle })}
