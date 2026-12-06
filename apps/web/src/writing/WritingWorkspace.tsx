@@ -82,6 +82,8 @@ import { WritingSelectionToolbar } from "./WritingSelectionToolbar";
 import { WritingFindBar } from "./WritingFindBar";
 import { WritingRevisionHistory } from "./WritingRevisionHistory";
 import { WritingConversationPanel } from "./WritingConversationPanel";
+import { WritingPurposeFlow, WritingStartDialog } from "./WritingStart";
+import { blankDocument } from "./writing.start";
 import {
   applyWritingConversationActions,
   resolvePublishReplaceTarget,
@@ -221,7 +223,7 @@ const rightPaneName = (notes: boolean, design = false, publish = false) =>
     ? "publish tools"
     : design
       ? "design tools"
-      : `context, todos, and ${notes ? "notes" : "designer"}`;
+      : `message, todos, and ${notes ? "notes" : "designer"}`;
 
 // The part of a scroll container that sticky headings leave uncovered.
 function visibleArea(container: Element) {
@@ -305,7 +307,7 @@ function WritingPane({
             ? "Publish tools"
             : design
               ? "Design tools"
-              : `C${tabs.slice(1)}`
+              : `${tabs[0]!.toUpperCase()}${tabs.slice(1)}`
       }
       data-visible={visible}
       data-notes={notes || undefined}
@@ -414,11 +416,14 @@ export function WritingWorkspace({
   store: suppliedStore,
   folders,
   kit: suppliedKit,
+  start,
 }: {
   assistant: WritingAssistant;
   store?: WritingStore;
   folders?: WritingFolderActions;
   kit?: PublishKitStore;
+  /** The start dialog, once per app launch. */
+  start?: { pending: boolean; done: () => void };
 }) {
   const nativeTitlebarHeight = useNativeTitlebarHeight();
   const [store] = useState(
@@ -457,6 +462,9 @@ export function WritingWorkspace({
   const [documentToFile, setDocumentToFile] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [chromeVisible, setChromeVisible] = useState(true);
+  const [startOpen, setStartOpen] = useState(() => start?.pending ?? false);
+  // The document Write with purpose is filling in, while its flow is open.
+  const [purposeFor, setPurposeFor] = useState<{ id: string; fromStart: boolean } | null>(null);
   const [selection, setSelection] = useState<WritingSelection | null>(null);
   const designed = workspace.view === "designed";
   const narrow = useMediaQuery("(max-width: 850px)");
@@ -997,6 +1005,72 @@ export function WritingWorkspace({
       };
     });
   };
+  /** Opens an empty unfiled document, reusing one that is already blank. */
+  const openBlankDocument = () => {
+    let id = "";
+    store.update((state) => {
+      const blank = blankDocument(state);
+      if (blank) {
+        id = blank.id;
+        return { ...state, activeDocumentId: blank.id, view: "sparse" };
+      }
+      const standalone = state.projects.find((project) => project.standalone);
+      const storage = standalone ?? newStandaloneProject();
+      const next = { ...newWritingDocument(storage.id), contextProjectId: null };
+      id = next.id;
+      return {
+        ...state,
+        projects: standalone ? state.projects : [...state.projects, storage],
+        documents: [...state.documents, next],
+        activeDocumentId: next.id,
+        view: "sparse",
+      };
+    });
+    return id;
+  };
+  const closeStart = () => {
+    setStartOpen(false);
+    start?.done();
+  };
+  const focusEditor = (end = false) =>
+    window.requestAnimationFrame(() =>
+      end ? editorRef.current?.focusEnd() : editorRef.current?.focus(),
+    );
+  const justWrite = () => {
+    closeStart();
+    setSelection(null);
+    openBlankDocument();
+    focusEditor();
+  };
+  const writeWithPurpose = (id?: string) => {
+    closeStart();
+    setSelection(null);
+    setPurposeFor({ id: id ?? openBlankDocument(), fromStart: id === undefined });
+  };
+  const resumeDocument = (id: string) => {
+    closeStart();
+    setSelection(null);
+    store.update((state) => ({ ...state, activeDocumentId: id, view: "sparse" }));
+    focusEditor(true);
+  };
+  /** Leaves Write with purpose for Letters; a finished brief opens its outline and message. */
+  const finishPurpose = (finished: boolean) => {
+    const id = purposeFor?.id;
+    setPurposeFor(null);
+    if (!id) return;
+    store.update((state) => ({
+      ...state,
+      activeDocumentId: id,
+      view: "sparse",
+      ...(finished
+        ? { includeOutline: true, rightPanel: narrow ? state.rightPanel : "context" }
+        : {}),
+    }));
+    focusEditor();
+  };
+  const purposeDocument = purposeFor
+    ? workspace.documents.find((item) => item.id === purposeFor.id)
+    : undefined;
   const documentRow = (item: WritingDocument) => (
     <button
       type="button"
@@ -1037,11 +1111,13 @@ export function WritingWorkspace({
     agentSettingsOpen ||
     revisionsOpen ||
     projectDialogOpen ||
+    startOpen ||
+    purposeFor !== null ||
     find.open ||
     pendingSelection !== null;
   const findIndex = findCount ? Math.min(find.index, findCount - 1) : 0;
   const openFind = () => {
-    if (settingsOpen || agentSettingsOpen || projectDialogOpen) return;
+    if (settingsOpen || agentSettingsOpen || projectDialogOpen || startOpen || purposeFor) return;
     const focused = window.document.activeElement;
     if (!find.open && focused instanceof HTMLElement) findReturnFocus.current = focused;
     // On narrow screens the panes cover the page, and with it every match.
@@ -1383,22 +1459,84 @@ export function WritingWorkspace({
     </section>
   ) : null;
 
+  const answered = Object.entries(document.answers).filter(([, answer]) => answer.trim());
+  const reader = document.design.audience.trim();
+  // The message: what the author is trying to do, for whom, where, and what should follow.
   const contextPanel = (
     <>
       <div className="whisk-panel-intro">
-        <span className="whisk-eyebrow">A SENSE OF DIRECTION</span>
-        <h2>What’s on your mind?</h2>
-        <p>A little context gives your writing somewhere to go.</p>
+        <span className="whisk-eyebrow">THE MESSAGE</span>
+        <h2>What are you trying to say?</h2>
+        <p>Who it’s for, and what should happen next. Every suggestion starts here.</p>
       </div>
+      {document.purpose && (
+        <ol className="whisk-journey" aria-label="Where this piece is">
+          <li data-state="done">
+            <span aria-hidden="true">✓</span>Message
+          </li>
+          <li
+            data-state={designed ? "done" : "current"}
+            aria-current={designed ? undefined : "step"}
+          >
+            <span aria-hidden="true">{designed ? "✓" : "2"}</span>Write
+          </li>
+          <li
+            data-state={designed ? "current" : undefined}
+            aria-current={designed ? "step" : undefined}
+          >
+            <span aria-hidden="true">3</span>Design
+          </li>
+        </ol>
+      )}
       <label className="whisk-field">
-        <span>Your intent</span>
+        <span>I am trying to…</span>
         <textarea
-          placeholder="I am trying to…"
           maxLength={100_000}
           value={document.context}
           onChange={(event) => patch({ context: event.target.value })}
         />
       </label>
+      <label className="whisk-field">
+        <span>So that…</span>
+        <textarea
+          rows={2}
+          maxLength={2_000}
+          value={document.purpose?.outcome ?? ""}
+          onChange={(event) =>
+            store.updateDocument(document.id, (current) => ({
+              ...current,
+              purpose: { ...current.purpose, outcome: event.target.value },
+            }))
+          }
+        />
+      </label>
+      <label className="whisk-field">
+        <span>Who is this for?</span>
+        <input
+          maxLength={2_000}
+          value={document.design.audience}
+          onChange={(event) => updateDesign({ audience: event.target.value })}
+        />
+      </label>
+      <label className="whisk-field">
+        <span>Where is this for?</span>
+        <input
+          maxLength={2_000}
+          value={document.design.destination}
+          onChange={(event) => updateDesign({ destination: event.target.value })}
+        />
+      </label>
+      {answered.length > 0 && (
+        <section className="whisk-message-answers" aria-label="Answers">
+          <span>Answers</span>
+          {answered.map(([question, answer]) => (
+            <div key={question}>
+              <q>{question}</q>
+              <p>{answer}</p>
+            </div>
+          ))}
+        </section>
+      )}
       <button
         type="button"
         className="whisk-text-action"
@@ -1406,6 +1544,29 @@ export function WritingWorkspace({
       >
         <Bot size={14} /> Outline and questions in Agent settings
       </button>
+      {document.purpose ? (
+        !designed && (
+          <div className="whisk-next-step">
+            <b>Next: design for attention</b>
+            <p>
+              {destination === "linkedin"
+                ? `Once the words are down, Publish works on the hook, line breaks, signs and images${reader ? ` for ${reader}` : ""}.`
+                : "Once the words are down, Publish shows the piece where it is going."}
+            </p>
+            <button type="button" onClick={() => setView("designed")}>
+              Open Publish <ArrowUpRight size={12} />
+            </button>
+          </div>
+        )
+      ) : (
+        <button
+          type="button"
+          className="whisk-text-action"
+          onClick={() => writeWithPurpose(document.id)}
+        >
+          <Target size={14} /> Write with purpose…
+        </button>
+      )}
     </>
   );
   const todoPanel = (
@@ -1456,7 +1617,15 @@ export function WritingWorkspace({
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
-          if (settingsOpen || agentSettingsOpen || projectDialogOpen || revisionsOpen) return;
+          if (
+            settingsOpen ||
+            agentSettingsOpen ||
+            projectDialogOpen ||
+            revisionsOpen ||
+            startOpen ||
+            purposeFor
+          )
+            return;
           if (pendingSelection) {
             setSelection(null);
             return;
@@ -1495,6 +1664,13 @@ export function WritingWorkspace({
             onClick={() => addDocument()}
           >
             <Plus size={16} /> New document
+          </button>
+          <button
+            type="button"
+            className="whisk-new-file whisk-new-purpose"
+            onClick={() => writeWithPurpose()}
+          >
+            <Target size={15} /> Write with purpose
           </button>
           <nav aria-label="Unfiled documents">
             <div className="whisk-sidebar-heading">Unfiled</div>
@@ -2009,7 +2185,7 @@ export function WritingWorkspace({
             type="button"
             onClick={() => (linkedIn ? setPublishTab("context") : setPanel("context"))}
           >
-            Context <ArrowUpRight size={12} />
+            Message <ArrowUpRight size={12} />
           </button>
         </footer>
         {pendingSelection && (
@@ -2055,8 +2231,8 @@ export function WritingWorkspace({
             ))}
             <span className="whisk-publish-tabs-end">
               <Tool
-                label="Context"
-                hint="Context"
+                label="Message"
+                hint="Message"
                 active={publishTab === "context"}
                 onClick={() => setPublishTab("context")}
               >
@@ -2295,7 +2471,7 @@ export function WritingWorkspace({
                 aria-pressed={workspace.rightPanel === "context"}
                 onClick={() => setPanel("context")}
               >
-                Context
+                Message
               </button>
               <button
                 type="button"
@@ -2690,6 +2866,37 @@ export function WritingWorkspace({
             setProjectToAttach(null);
             setDocumentToFile(null);
           }}
+        />
+      )}
+      {startOpen && (
+        <WritingStartDialog
+          workspace={workspace}
+          onJustWrite={justWrite}
+          onPurpose={() => writeWithPurpose()}
+          onOpen={resumeDocument}
+          onShowChange={(show) =>
+            store.update((state) => ({
+              ...state,
+              preferences: { ...state.preferences, showStart: show },
+            }))
+          }
+        />
+      )}
+      {purposeFor && purposeDocument && (
+        <WritingPurposeFlow
+          key={purposeDocument.id}
+          document={purposeDocument}
+          store={store}
+          assistant={assistant}
+          profile={profile}
+          titlebarHeight={nativeTitlebarHeight}
+          onBack={() => {
+            const fromStart = purposeFor.fromStart;
+            setPurposeFor(null);
+            if (fromStart) setStartOpen(true);
+          }}
+          onSkip={() => finishPurpose(false)}
+          onStart={() => finishPurpose(true)}
         />
       )}
       {revisionsOpen && (

@@ -11,6 +11,7 @@ const Session = createContext<{
   assistant: WritingAssistant;
   folders: WritingFolderActions;
   kit: PublishKitStore;
+  start: { pending: boolean; done: () => void };
 } | null>(null);
 
 export function WritingSessionProvider({ children }: { children: ReactNode }) {
@@ -26,7 +27,12 @@ export function WritingSessionProvider({ children }: { children: ReactNode }) {
   const assistant = useWritingAssistant(folder, document, store);
   const folders = useWritingFiles(store);
   const kit = useWritingKit();
-  return <Session value={{ store, assistant, folders, kit }}>{children}</Session>;
+  // The start dialog shows once per launch, not each time the author returns to /write.
+  const [startPending, setStartPending] = useState(
+    () => store.getSnapshot().workspace.preferences.showStart !== false,
+  );
+  const start = { pending: startPending, done: () => setStartPending(false) };
+  return <Session value={{ store, assistant, folders, kit, start }}>{children}</Session>;
 }
 
 export function useWritingSession() {

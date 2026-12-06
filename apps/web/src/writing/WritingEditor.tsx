@@ -107,6 +107,8 @@ const extensions = [
 
 export interface WritingEditorHandle {
   focus: () => void;
+  /** Puts the caret after the last word, where a resumed draft left off. */
+  focusEnd: () => void;
   /** Selects a found passage, so closing find leaves the author on it. */
   selectRange: (range: Range) => void;
   format: (kind: WritingBlock["kind"] | "bold" | "italic") => void;
@@ -315,6 +317,9 @@ export function WritingEditor({
     () => ({
       focus: () => {
         editor?.commands.focus();
+      },
+      focusEnd: () => {
+        editor?.commands.focus("end");
       },
       selectRange: (range) => {
         if (!editor || !editor.view.dom.contains(range.startContainer)) return;

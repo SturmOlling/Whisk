@@ -339,7 +339,13 @@ export function useWritingAssistant(
           activeRequest.original,
           activeRequest.purpose === "design"
             ? output
-            : { outline: output.outline, questions: output.questions },
+            : activeRequest.purpose === "questions"
+              ? // Questions sharpen the brief; they never replace an outline the author has.
+                {
+                  outline: document.assistance?.outline ?? [],
+                  questions: output.questions.slice(0, 3),
+                }
+              : { outline: output.outline, questions: output.questions },
           nowIso(),
         ),
       );

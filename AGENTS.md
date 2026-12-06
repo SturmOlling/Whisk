@@ -11,6 +11,10 @@ write, and present their work while leaving them in control of their words.
 
 ### Writing space
 
+- Opening the app shows a start dialog (once per launch, configurable): **Just
+  write** (opens a blank Letters page, reusing an empty unfiled draft), **Write
+  with purpose** (builds the message brief and shape before writing), and recent
+  drafts to continue (omitted when there is nothing with content to resume).
 - A blank page where the author can simply write text.
 - Letters has a selection-anchored formatting toolbar: body, title, subtitle,
   H1–H3, bullets, numbering, and quotes. Use T3's existing Tiptap engine. Keep
@@ -24,8 +28,8 @@ write, and present their work while leaving them in control of their words.
   interaction patterns. Persist widths and keep controls usable in narrow windows.
 - The left pane contains projects and files. Reuse T3 Code's project navigation
   patterns as the foundation.
-- The right pane contains Context, Todos, and Designer tabs. In Review, Notes
-  replaces Designer.
+- The right pane contains Message, Todos, and Designer tabs (stored tab key
+  stays `context`). In Review, Notes replaces Designer.
 - Notes are read and edited in the pane, never in a dialog over the text. Selecting
   a highlight scrolls Notes to its note; selecting a note scrolls the document to
   its passage. Unsaved note edits survive tab and view changes.
@@ -51,12 +55,17 @@ never silently replace the author's writing.
 Changing views must not lose text, undo history, context, or design preferences.
 Generated suggestions are separate from authored text until explicitly accepted.
 
-### Context view
+### Message view
 
-- Helps the author describe what they are trying to achieve.
-- Begins with the helper text **“I am trying to…”**.
-- AI-generated questions and optional answers live in Agent settings and inform
-  subsequent suggestions.
+- Helps the author describe what they are trying to achieve, for whom, where it
+  will be read, and what should follow (the **Message → Write → Design** path).
+- Begins with **“I am trying to…”**, followed by **“So that…”**, **“Who is this
+  for?”**, and **“Where is this for?”**.
+- **Write with purpose** fills in the brief as a live sentence alongside a
+  destination preview, asks optional Sharpen questions only when requested, and
+  opens Letters with the shadow outline enabled and a hand-off to Publish.
+- AI-generated questions and optional answers also live in Agent settings and
+  inform subsequent suggestions.
 
 ### Todos, highlights, and agents
 

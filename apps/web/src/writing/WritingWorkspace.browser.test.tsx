@@ -262,7 +262,7 @@ it("turns a selection into a private note, a linked todo, and a direct agent req
   await todo.click();
   expect(store.getSnapshot().workspace.documents[0]!.annotations[0]!.resolved).toBe(true);
   await screen
-    .getByRole("complementary", { name: "Context, todos, and notes" })
+    .getByRole("complementary", { name: "Message, todos, and notes" })
     .getByRole("button", { name: "Resolve with agent" })
     .click();
   await dialog
@@ -433,7 +433,7 @@ it("swaps Designer for Notes in Review and scrolls between highlights and their 
     .toHaveValue("Half a thought");
 
   // From another tab, a highlight brings Notes back.
-  await panel.getByRole("button", { name: "Context", exact: true }).click();
+  await panel.getByRole("button", { name: "Message", exact: true }).click();
   await page.elementLocator(marks[0]!).click();
   await expect
     .element(panel.getByRole("button", { name: "Notes", exact: true }))
@@ -1469,9 +1469,9 @@ it("keeps AI controls in agent settings and adds independent document todos", as
   await using screen = await render(
     <WritingWorkspace store={store} assistant={{ ...assistant, available: true, generate }} />,
   );
-  await screen.getByRole("button", { name: "Context", exact: true }).click();
+  await screen.getByRole("button", { name: "Message", exact: true }).click();
   await screen
-    .getByRole("textbox", { name: "Your intent" })
+    .getByRole("textbox", { name: "I am trying to…" })
     .fill("Explain this to first-time readers.");
   await expect
     .element(screen.getByRole("button", { name: "Update outline", exact: true }))
@@ -1483,7 +1483,7 @@ it("keeps AI controls in agent settings and adds independent document todos", as
     .element(screen.getByRole("checkbox", { name: "Check the conclusion" }))
     .not.toBeChecked();
   const panel = screen.getByRole("group", { name: "Right pane", exact: true });
-  await panel.getByRole("button", { name: "Context", exact: true }).click();
+  await panel.getByRole("button", { name: "Message", exact: true }).click();
   await screen.getByRole("button", { name: "Outline and questions in Agent settings" }).click();
   const settings = page.getByRole("dialog", { name: "Agent settings" });
   await settings.getByRole("button", { name: "Update outline", exact: true }).click();
@@ -1525,11 +1525,11 @@ it("resizes both panes independently, restores widths, and keeps saved wide pane
   await typeBody(editor, "Keep these words while resizing.");
   const element = editor.element();
   const left = screen.getByRole("complementary", { name: "Projects and files" });
-  const right = screen.getByRole("complementary", { name: "Context, todos, and designer" });
+  const right = screen.getByRole("complementary", { name: "Message, todos, and designer" });
 
   for (const [label, delta] of [
     ["Resize projects pane", 80],
-    ["Resize context, todos, and designer pane", -90],
+    ["Resize message, todos, and designer pane", -90],
   ] as const) {
     const handle = screen.getByRole("separator", { name: label }).element();
     // Synthetic drag events have no active browser pointer to capture.
@@ -1554,7 +1554,7 @@ it("resizes both panes independently, restores widths, and keeps saved wide pane
   await using restored = await render(<WritingWorkspace store={store} assistant={assistant} />);
   const restoredLeft = restored.getByRole("complementary", { name: "Projects and files" });
   const restoredRight = restored.getByRole("complementary", {
-    name: "Context, todos, and designer",
+    name: "Message, todos, and designer",
   });
   await expect.element(restoredLeft).toHaveStyle({ width: "315px" });
   await expect.element(restoredRight).toHaveStyle({ width: "400px" });
@@ -1574,7 +1574,7 @@ it("resizes both panes independently, restores widths, and keeps saved wide pane
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(restoredLeft).toHaveStyle({ width: "331px" });
   await restored
-    .getByRole("separator", { name: "Resize context, todos, and designer pane" })
+    .getByRole("separator", { name: "Resize message, todos, and designer pane" })
     .click();
   await userEvent.keyboard("{ArrowLeft}");
   await expect.element(restoredRight).toHaveStyle({ width: "416px" });
@@ -1598,7 +1598,7 @@ it("fades only over the Letters writing page and keeps every feature area visibl
   const bounds = editor.element().getBoundingClientRect().toJSON();
   const chrome = [
     screen.getByRole("complementary", { name: "Projects and files" }),
-    screen.getByRole("complementary", { name: /^Context, todos, and/ }),
+    screen.getByRole("complementary", { name: /^Message, todos, and/ }),
     // Their text differs between views, so follow the elements themselves.
     screen.container.querySelector<HTMLElement>(".whisk-toolbar")!,
     screen.container.querySelector<HTMLElement>(".whisk-status")!,
@@ -1716,9 +1716,9 @@ it("preserves writing and the editor across view changes, edits context/design, 
   await shadow.click();
   await expect.element(body).toBeVisible();
   expect(editor.element()).toBe(element);
-  await screen.getByRole("button", { name: "Context", exact: true }).click();
+  await screen.getByRole("button", { name: "Message", exact: true }).click();
   await screen
-    .getByRole("textbox", { name: "Your intent" })
+    .getByRole("textbox", { name: "I am trying to…" })
     .fill("I am trying to explain a new idea.");
   await screen.getByRole("button", { name: "Designer", exact: true }).click();
   await screen.getByRole("textbox", { name: "Who is this for?" }).fill("curious readers");
@@ -1884,8 +1884,8 @@ it("keeps writing and pane controls usable on a phone-sized screen", async () =>
   await using screen = await render(<WritingWorkspace store={store} assistant={assistant} />);
   await screen.getByRole("button", { name: "Hide projects" }).click();
   await typeBody(screen.getByRole("textbox", { name: "Your writing" }), "A thought on the move.");
-  await screen.getByRole("button", { name: "Show context, todos, and designer" }).click();
-  await screen.getByRole("textbox", { name: "Your intent" }).fill("Keep this thought.");
+  await screen.getByRole("button", { name: "Show message, todos, and designer" }).click();
+  await screen.getByRole("textbox", { name: "I am trying to…" }).fill("Keep this thought.");
   await screen.getByRole("button", { name: "Close right pane" }).click();
   await screen.getByRole("button", { name: "Publish", exact: true }).click();
   await expect
@@ -1990,4 +1990,134 @@ it("finds text in every view without changing it and leaves the author on the ma
     .not.toBeInTheDocument();
   // Reopening keeps the query and the author's place in it.
   await expect.poll(count).toBe("2/3");
+});
+
+it("offers Just write and Write with purpose on a fresh start and reuses the blank document", async () => {
+  await page.viewport(1440, 900);
+  const { store, assistant } = setup();
+  const done = vi.fn();
+  await using screen = await render(
+    <WritingWorkspace store={store} assistant={assistant} start={{ pending: true, done }} />,
+  );
+  const dialog = page.getByRole("dialog", { name: "What are you writing today?" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText("Welcome to Whisk")).toBeVisible();
+  expect(dialog.element().querySelector(".whisk-start-recent")).toBeNull();
+  const before = store.getSnapshot().workspace.documents.map((item) => item.id);
+  await dialog.getByRole("button", { name: /Just write/u }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(done).toHaveBeenCalledOnce();
+  expect(store.getSnapshot().workspace.documents.map((item) => item.id)).toEqual(before);
+  await expect.element(screen.getByRole("textbox", { name: "Your writing" })).toHaveFocus();
+});
+
+it("lists drafts to continue on the start dialog and opens the chosen one in Letters", async () => {
+  await page.viewport(1440, 900);
+  const { store, assistant } = setup();
+  const standalone = store.getSnapshot().workspace.projects[0]!.id;
+  store.update((state) => ({
+    ...state,
+    view: "review",
+    documents: [
+      ...state.documents,
+      {
+        ...state.documents[0]!,
+        id: "older",
+        title: "Older draft",
+        text: "Finished thought.",
+        updatedAt: "2026-01-01T10:00:00.000Z",
+        projectId: standalone,
+      },
+      {
+        ...state.documents[0]!,
+        id: "latest",
+        title: "Latest draft",
+        text: "The part I was still writing when",
+        updatedAt: "2026-06-01T10:00:00.000Z",
+        projectId: standalone,
+        todos: [{ id: "t", text: "Check the number", done: false, annotationId: null }],
+      },
+    ],
+  }));
+  await using screen = await render(
+    <WritingWorkspace store={store} assistant={assistant} start={{ pending: true, done() {} }} />,
+  );
+  const dialog = page.getByRole("dialog", { name: "What are you writing today?" });
+  const rows = dialog.getByRole("region", { name: "Continue" }).getByRole("button");
+  await expect
+    .element(rows.nth(0).getByText("Latest draft", { exact: false }).first())
+    .toBeVisible();
+  await expect.element(rows.nth(0).getByText("1 todo", { exact: false }).first()).toBeVisible();
+  await expect
+    .element(rows.nth(0).getByText("The part I was still writing when", { exact: false }).first())
+    .toBeVisible();
+  await expect
+    .element(rows.nth(1).getByText("Older draft", { exact: false }).first())
+    .toBeVisible();
+  await rows.nth(1).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(store.getSnapshot().workspace.activeDocumentId).toBe("older");
+  expect(store.getSnapshot().workspace.view).toBe("sparse");
+  await expect.element(screen.getByRole("textbox", { name: "Your writing" })).toHaveFocus();
+});
+
+it("writes a LinkedIn brief with purpose and lands in Letters with its outline and message", async () => {
+  await page.viewport(1440, 900);
+  const { store, assistant } = setup();
+  await using screen = await render(
+    <WritingWorkspace store={store} assistant={assistant} start={{ pending: true, done() {} }} />,
+  );
+  await page
+    .getByRole("dialog", { name: "What are you writing today?" })
+    .getByRole("button", { name: /Write with purpose/u })
+    .click();
+  const flow = page.getByRole("dialog", { name: "Write with purpose" });
+  await expect.element(flow).toBeVisible();
+  await flow
+    .getByRole("textbox", { name: "I am trying to…" })
+    .fill("I am trying to share what we learned");
+  await userEvent.keyboard("{Enter}");
+  await flow.getByRole("textbox", { name: "Who is this for?" }).fill("design leads");
+  await flow.getByRole("button", { name: "Know of me" }).click();
+  await flow.getByRole("button", { name: "Continue" }).click();
+  await flow.getByRole("button", { name: /LinkedIn post/u }).click();
+  await flow.getByRole("button", { name: "Continue" }).click();
+  await flow.getByRole("textbox", { name: "so that…" }).fill("they reply");
+  await expect
+    .element(flow.getByLabelText("Your brief"))
+    .toHaveTextContent(
+      "I am trying to share what we learned for design leads on LinkedIn so that they reply.",
+    );
+  await flow.getByRole("button", { name: "Continue" }).click();
+  await expect.element(flow.getByRole("button", { name: "Ask me three questions" })).toBeDisabled();
+  await flow.getByRole("button", { name: "Continue" }).click();
+  await expect
+    .element(flow.getByRole("textbox", { name: "Section name" }).first())
+    .toHaveValue("Hook");
+  await flow.getByRole("checkbox", { name: "Keep First comment" }).click();
+  await flow.getByRole("button", { name: "Move Proof up" }).click();
+  await flow.getByRole("button", { name: "Start writing" }).click();
+  await expect.element(flow).not.toBeInTheDocument();
+
+  const state = store.getSnapshot().workspace;
+  const document = state.documents.find((item) => item.id === state.activeDocumentId)!;
+  expect(document.context).toBe("I am trying to share what we learned");
+  expect(document.design.audience).toBe("design leads");
+  expect(document.purpose).toEqual({ outcome: "they reply", familiarity: "knows-of" });
+  expect(document.publishDestination).toBe("linkedin");
+  expect(document.linkedInPost?.active).toBe(true);
+  expect(document.assistance?.outline.map((item) => item.heading)).toEqual([
+    "Hook",
+    "Proof",
+    "The point",
+    "The ask",
+  ]);
+  expect(document.text).toBe("");
+  expect(state.view).toBe("sparse");
+  expect(state.includeOutline).toBe(true);
+  expect(state.rightPanel).toBe("context");
+  await expect.element(screen.getByRole("list", { name: "Where this piece is" })).toBeVisible();
+  await expect.element(screen.getByRole("textbox", { name: "So that…" })).toHaveValue("they reply");
+  await screen.getByRole("button", { name: /Open Publish/u }).click();
+  expect(store.getSnapshot().workspace.view).toBe("designed");
 });
