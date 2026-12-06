@@ -84,9 +84,16 @@ import { WritingRevisionHistory } from "./WritingRevisionHistory";
 import { WritingConversationPanel } from "./WritingConversationPanel";
 import {
   applyWritingConversationActions,
+  resolvePublishReplaceTarget,
   type WritingConversationInput,
 } from "./writing.conversation";
-import { clearWritingFind, collectWritingFindRanges, paintWritingFind } from "./writing.find";
+import {
+  clearWritingFind,
+  collectWritingFindRanges,
+  findTextRangeInElement,
+  paintEditorHighlight,
+  paintWritingFind,
+} from "./writing.find";
 import {
   fitLinkedInStage,
   LinkedInCardFooter,
@@ -104,12 +111,12 @@ import {
   placeLinkedInFold,
   PublishDestinations,
   publishDestinationLabel,
-  PublishPlaceholder,
   PublishShip,
   PublishStageBar,
   type LinkedInDevice,
   type LinkedInProfile,
 } from "./WritingPublish";
+import { PublishEditor } from "./WritingPublishEditor";
 import {
   blankFormat,
   PublishFormats,
@@ -182,6 +189,7 @@ export interface WritingAssistant {
     readonly available: boolean;
     readonly busy: boolean;
     readonly error: string | null;
+    readonly modelLabel?: string | undefined;
     readonly thread: ScopedThreadRef | null;
     readonly messages: readonly {
       turn: WritingConversationTurn;
@@ -461,6 +469,38 @@ export function WritingWorkspace({
   const series = linkedIn?.seriesId
     ? projectSeries.find((item) => item.id === linkedIn.seriesId)
     : undefined;
+  const currentFormat = linkedIn?.formatId
+    ? kit.formats.find((item) => item.id === linkedIn.formatId)
+    : undefined;
+  const previousSeriesPost = (() => {
+    if (!linkedIn?.seriesId) return undefined;
+    const candidates = workspace.documents.filter(
+      (item) =>
+        item.id !== document.id &&
+        item.projectId === currentProject.id &&
+        item.linkedInPost?.seriesId === linkedIn.seriesId,
+    );
+    if (!candidates.length) return undefined;
+    const episode = linkedIn.episode;
+    const earlier =
+      episode === undefined
+        ? candidates
+        : candidates.filter(
+            (item) =>
+              item.linkedInPost?.episode !== undefined && item.linkedInPost.episode < episode,
+          );
+    const pool = earlier.length ? earlier : candidates;
+    const picked = pool.reduce((best, item) =>
+      (item.linkedInPost?.episode ?? -1) >= (best.linkedInPost?.episode ?? -1) ? item : best,
+    );
+    const resolvedPrev = resolveLinkedInPost(picked.linkedInPost!, series);
+    return {
+      episode: picked.linkedInPost!.episode,
+      title: writingHeadline(picked),
+      text: linkedInPostText(picked, picked.linkedInPost!, resolvedPrev.around).slice(0, 6_000),
+      ...(resolvedPrev.comment.text ? { comment: resolvedPrev.comment.text.slice(0, 2_000) } : {}),
+    };
+  })();
   const resolvedPost = linkedIn ? resolveLinkedInPost(linkedIn, series) : null;
   const postText =
     linkedIn && resolvedPost ? linkedInPostText(document, linkedIn, resolvedPost.around) : "";
@@ -491,6 +531,18 @@ export function WritingWorkspace({
   const [conversationDrafts, setConversationDrafts] = useState<
     Readonly<Record<string, WritingConversationInput>>
   >({});
+  const [editorExtraContexts, setEditorExtraContexts] = useState<Readonly<Record<string, string>>>(
+    {},
+  );
+  const [dismissedEditorActions, setDismissedEditorActions] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [editorHighlight, setEditorHighlight] = useState<{
+    documentId: string;
+    target: string;
+    quote: string;
+    request: number;
+  } | null>(null);
   const conversationDraft = conversationDrafts[document.id] ?? { text: "" };
   const setConversationDraft = (
     draft: WritingConversationInput,
@@ -1069,6 +1121,63 @@ export function WritingWorkspace({
     if (!card || !fold || !stageDevice || stageDevice === "pure") return;
     return observeResize(card, () => placeLinkedInFold(card, fold));
   }, [stageDevice]);
+  const showInPreview = (target: string, quote: string) => {
+    if (device === "pure") store.update((state) => ({ ...state, publishDevice: "phone" }));
+    setEditorHighlight((current) => ({
+      documentId: document.id,
+      target,
+      quote,
+      request: (current?.request ?? 0) + 1,
+    }));
+  };
+  const applyEditorHighlight = useEffectEvent((highlight: { target: string; quote: string }) => {
+    const card = pageRef.current;
+    if (!card) return;
+    for (const marked of card.querySelectorAll("[data-editor-hl]"))
+      marked.removeAttribute("data-editor-hl");
+    const resolved = resolvePublishReplaceTarget(
+      document,
+      highlight.target,
+      highlight.quote,
+      series,
+    );
+    const container =
+      resolved?.kind === "comment"
+        ? card.querySelector(".whisk-li-comment-text .whisk-li-mirror")
+        : resolved?.kind === "slot"
+          ? card.querySelector(
+              `[data-slot-id="${CSS.escape(resolved.part.slot.id)}"] .whisk-li-mirror`,
+            )
+          : card.querySelector(".whisk-editor");
+    if (!container) return;
+    const range = findTextRangeInElement(container, highlight.quote);
+    paintEditorHighlight(range);
+    const anchorElement =
+      range?.startContainer.parentElement?.closest(
+        "[data-li-line], p, h1, h2, h3, li, blockquote",
+      ) ?? container;
+    anchorElement.setAttribute("data-editor-hl", "");
+    const scrollHost = card.closest(".whisk-li-scroll");
+    if (scrollHost) reveal(range ?? anchorElement, scrollHost);
+  });
+  const isLinkedIn = Boolean(linkedIn);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to and highlights a passage chosen from Publish's Editor tab once the editable card is shown
+  useEffect(() => {
+    const card = pageRef.current;
+    if (
+      editorHighlight &&
+      editorHighlight.documentId === document.id &&
+      isLinkedIn &&
+      device !== "pure"
+    )
+      applyEditorHighlight(editorHighlight);
+    return () => {
+      paintEditorHighlight(null);
+      if (card)
+        for (const marked of card.querySelectorAll("[data-editor-hl]"))
+          marked.removeAttribute("data-editor-hl");
+    };
+  }, [editorHighlight, document.id, isLinkedIn, device]);
   const openNote = (id: string, edit = false) => {
     setSelection(null);
     if (workspace.view !== "review") setView("review");
@@ -1904,12 +2013,45 @@ export function WritingWorkspace({
               </Tool>
             </span>
           </div>
-          <div className="whisk-publish-pane" key={document.id}>
-            {publishTab === "editor" ? (
-              <PublishPlaceholder title="Editor">
-                A writing partner that reads the post, the first comment and how they render on
-                phone and laptop, and suggests changes for you to apply.
-              </PublishPlaceholder>
+          <div
+            className="whisk-publish-pane"
+            data-chat={publishTab === "editor" || undefined}
+            key={document.id}
+          >
+            {publishTab === "editor" && resolvedPost ? (
+              <PublishEditor
+                document={document}
+                kit={kit}
+                format={currentFormat}
+                series={series}
+                resolvedPost={resolvedPost}
+                postText={postText}
+                commentText={commentText}
+                protectBlankLines={protectBlankLines}
+                previousPost={previousSeriesPost}
+                conversation={assistant.conversation}
+                draft={conversationDraft}
+                extraContext={editorExtraContexts[document.id] ?? ""}
+                dismissed={dismissedEditorActions}
+                onDraft={setConversationDraft}
+                onExtraContext={(text) =>
+                  setEditorExtraContexts((current) => ({ ...current, [document.id]: text }))
+                }
+                onApply={(id, actions, earlierDraft) =>
+                  store.updateDocument(document.id, (item) =>
+                    applyWritingConversationActions(item, id, actions, earlierDraft, series),
+                  )
+                }
+                onDismiss={(key) =>
+                  setDismissedEditorActions((current) => {
+                    const next = new Set(current);
+                    next.add(key);
+                    return next;
+                  })
+                }
+                onShowInPost={showInPreview}
+                onSettings={() => setAgentSettingsOpen(true)}
+              />
             ) : publishTab === "formats" ? (
               <PublishFormats
                 kit={kit}

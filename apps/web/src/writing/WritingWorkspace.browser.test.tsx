@@ -951,6 +951,211 @@ it("saves selection to Mine, filters Signs with mono legend, edits Style and pro
   await expect.element(preview.getByRole("figure", { name: "Image slot" })).toBeVisible();
 });
 
+it("sends toggled Publish context in the Editor tab, shows passages in the post, applies edits, and marks stale cards", async () => {
+  await page.viewport(1440, 900);
+  const { store, kit, assistant } = setup();
+  const projectId = store.getSnapshot().workspace.documents[0]!.projectId;
+  const firstId = store.getSnapshot().workspace.activeDocumentId;
+  kit.update((current) => ({ ...current, houseStyle: "Short lines. Honest numbers." }));
+  const seriesId = "series-diary";
+  const format = kit.getSnapshot().kit.formats[0]!;
+  const secondId = "post-02";
+  const sentInputs: Parameters<NonNullable<WritingAssistant["conversation"]>["send"]>[0][] = [];
+  const replyText = JSON.stringify({
+    reply: "Two phone fixes and a face.",
+    actions: [
+      {
+        kind: "replace_text",
+        target: "hook",
+        quote: "finished the game to the very end",
+        replacement: "finished it",
+        reason: "Line wraps on phone",
+      },
+      {
+        kind: "replace_text",
+        target: "comment",
+        quote: "Links and notes",
+        replacement: "Play here",
+        reason: "Shorter CTA",
+      },
+      {
+        kind: "set_face",
+        face: "(o_O)",
+        reason: "Mixed numbers",
+      },
+      {
+        kind: "replace_text",
+        target: "post",
+        quote: "original closing line",
+        replacement: "sharper closing line",
+        reason: "Stronger finish",
+      },
+    ],
+  });
+  const turn = prepareWritingTurn(
+    MessageId.make("pub-turn-1"),
+    store.getSnapshot().workspace.documents[0]!,
+    store.getSnapshot().workspace,
+    { text: "Tighten for phone" },
+  ).turn;
+
+  store.update((state) => ({
+    ...state,
+    series: [
+      {
+        id: seriesId,
+        projectId,
+        name: "Launch diary",
+        formatId: format.id,
+        total: 10,
+        current: 2,
+        images: {},
+      },
+    ],
+    documents: [
+      {
+        ...state.documents[0]!,
+        id: firstId,
+        title: "Day 01",
+        text: "Yesterday we launched the game.",
+        blocks: plainWritingBlocks("Yesterday we launched the game."),
+        publishDestination: "linkedin",
+        linkedInPost: {
+          ...DEFAULT_LINKEDIN_POST,
+          formatId: format.id,
+          seriesId,
+          episode: 1,
+          slots: format.slots,
+        },
+      },
+      {
+        ...state.documents[0]!,
+        id: secondId,
+        title: "Day 02",
+        text: "Here is the original closing line.",
+        blocks: plainWritingBlocks("Here is the original closing line."),
+        publishDestination: "linkedin",
+        linkedInPost: {
+          ...DEFAULT_LINKEDIN_POST,
+          formatId: format.id,
+          seriesId,
+          episode: 2,
+          slots: format.slots,
+          slotText: { hook: "Almost everyone finished the game to the very end." },
+        },
+        conversation: {
+          environmentId: EnvironmentId.make("env-publish"),
+          threadId: ThreadId.make("thread-publish"),
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("test-provider"),
+            model: "test-model",
+          },
+          turns: [turn],
+        },
+      },
+    ],
+    activeDocumentId: secondId,
+    view: "designed",
+    publishTab: "editor",
+    publishDevice: "pure",
+    leftOpen: false,
+  }));
+
+  const editorAssistant: WritingAssistant = {
+    ...assistant,
+    available: true,
+    conversation: {
+      available: true,
+      busy: false,
+      error: null,
+      modelLabel: "Editor Model",
+      thread: null,
+      messages: [
+        {
+          turn,
+          status: "completed",
+          text: replyText,
+          streaming: false,
+          earlierDraft: undefined,
+        },
+      ],
+      send: async (input) => {
+        sentInputs.push(input);
+        return true;
+      },
+      stop: () => {},
+    },
+  };
+
+  await using screen = await render(
+    <WritingWorkspace store={store} kit={kit} assistant={editorAssistant} />,
+  );
+  const tools = screen.getByRole("complementary", { name: "Publish tools" });
+  const editorPanel = tools.getByRole("region", { name: "Publish editor" });
+
+  // Toggle chips reflect context; Extra context opens a paste area; toggling Style off excludes it.
+  await expect.element(editorPanel.getByText("The editor sees")).toBeVisible();
+  await expect.element(editorPanel.getByText(/Editor Model · suggestions only/)).toBeVisible();
+  await editorPanel.getByRole("button", { name: "Style", exact: true }).click();
+  await editorPanel.getByRole("button", { name: "Extra context", exact: true }).click();
+  await editorPanel.getByRole("textbox", { name: "Extra context" }).fill("44% dropped in Q1");
+  await editorPanel.getByRole("textbox", { name: "Ask the editor" }).fill("Check mobile wrap");
+  await editorPanel.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => sentInputs.length).toBe(1);
+  expect(sentInputs[0]?.publish).toMatchObject({
+    post: expect.stringContaining("Almost everyone finished"),
+    comment: expect.stringContaining("Links and notes"),
+    extraContext: "44% dropped in Q1",
+    previousPost: expect.objectContaining({
+      episode: 1,
+      text: expect.stringContaining("Yesterday we launched"),
+    }),
+    render: expect.objectContaining({ phone: expect.any(Object), laptop: expect.any(Object) }),
+    checks: expect.any(Array),
+  });
+  expect(sentInputs[0]?.publish?.style).toBeUndefined();
+
+  // Before/after cards render del/ins and never apply automatically.
+  const cards = editorPanel.element().querySelectorAll(".whisk-ed-sug");
+  expect(cards.length).toBe(4);
+  expect(cards[0]!.querySelector("del")?.textContent).toBe("the game to the very end");
+  expect(cards[0]!.querySelector("ins")?.textContent).toBe("it");
+
+  // Show in post switches away from Pure and highlights the passage in the editable card.
+  await editorPanel.getByRole("button", { name: "Show in post" }).first().click();
+  const preview = screen.getByRole("article", { name: "LinkedIn post preview" });
+  await expect.element(preview).toBeVisible();
+  await expect.poll(() => preview.element().querySelector("[data-editor-hl]") !== null).toBe(true);
+
+  // Applying updates hook, comment, and face.
+  const applyButtons = editorPanel.getByRole("button", { name: "Apply", exact: true });
+  await applyButtons.nth(0).click();
+  await expect
+    .element(preview.getByRole("textbox", { name: "Hook" }))
+    .toHaveValue("Almost everyone finished it.");
+  await editorPanel.getByRole("button", { name: "Apply", exact: true }).nth(0).click();
+  await expect
+    .element(preview.getByRole("textbox", { name: "First comment" }))
+    .toHaveValue("┏━━ Launch diary\n┃\n┃ Play here\n┃\n┗━━ 02 of 10 ▰▰▱▱▱▱▱▱▱▱");
+  await editorPanel.getByRole("button", { name: "Apply", exact: true }).nth(0).click();
+  await expect
+    .element(preview.getByRole("textbox", { name: "First line" }))
+    .toHaveValue("▶ Launch diary · 02 ▰▰▱▱▱▱▱▱▱▱ (o_O)");
+
+  // Editing the post body marks the remaining card stale and hides Apply; Dismiss removes it.
+  store.updateDocument(secondId, (doc) => ({
+    ...doc,
+    text: "A brand new ending.",
+    blocks: plainWritingBlocks("A brand new ending."),
+  }));
+  await expect.element(editorPanel.getByText(/Stale ·/)).toBeVisible();
+  await expect
+    .element(editorPanel.getByRole("button", { name: "Apply", exact: true }))
+    .not.toBeInTheDocument();
+  await editorPanel.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect.element(editorPanel.getByText(/Stale ·/)).not.toBeInTheDocument();
+});
+
 it("formats selected text beside the selection and preserves headings and lists across views and reload", async () => {
   await page.viewport(1440, 900);
   const { store, storage, assistant } = setup();

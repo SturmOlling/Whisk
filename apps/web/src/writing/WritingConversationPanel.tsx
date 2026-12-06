@@ -24,6 +24,10 @@ function actionLabel(action: WritingAction, document: WritingDocument) {
       return `Add todo · ${action.text}`;
     case "set_todo_done":
       return `${action.done ? "Check off" : "Reopen"} · ${document.todos.find((todo) => todo.id === action.todoId)?.text ?? "Todo"}`;
+    case "replace_text":
+      return `Replace in ${action.target}${action.reason ? ` · ${action.reason}` : ""}`;
+    case "set_face":
+      return `Set face to ${action.face}${action.reason ? ` · ${action.reason}` : ""}`;
   }
 }
 
@@ -144,12 +148,16 @@ export function WritingConversationPanel({
                     const problem = applied
                       ? undefined
                       : writingActionProblem(document, turn, proposal.action, source, earlierDraft);
-                    const todo = proposal.action.kind !== "add_annotation";
+                    const todo =
+                      proposal.action.kind === "add_todo" ||
+                      proposal.action.kind === "set_todo_done";
                     const targetExists =
                       applied &&
-                      (todo
-                        ? document.todos.some((item) => item.id === applied.targetId)
-                        : document.annotations.some((item) => item.id === applied.targetId));
+                      (proposal.action.kind === "add_annotation"
+                        ? document.annotations.some((item) => item.id === applied.targetId)
+                        : todo
+                          ? document.todos.some((item) => item.id === applied.targetId)
+                          : false);
                     return (
                       <div className="whisk-conversation-action" key={proposal.index}>
                         <p>{actionLabel(proposal.action, document)}</p>

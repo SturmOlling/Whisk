@@ -420,6 +420,7 @@ export function LinkedInSlotLines({
         <div
           key={part.slot.id}
           className="whisk-li-slot"
+          data-slot-id={part.slot.id}
           data-kind={part.slot.kind}
           // A first line runs straight into its hook, as one block.
           data-joined={
@@ -845,17 +846,7 @@ export function LinkedInLaptopRight() {
   );
 }
 
-export function PublishPlaceholder({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="whisk-publish-placeholder" aria-label={title}>
-      <h4>{title}</h4>
-      <p className="whisk-publish-soon">Coming next</p>
-      <p>{children}</p>
-    </section>
-  );
-}
-
-type ShipCheck = { ok: boolean; text: string };
+export type ShipCheck = { readonly ok: boolean; readonly text: string };
 
 /** Where the post's lines fall on one device: rendered lines per text line, and the fold. */
 export interface LinkedInDeviceFacts {
@@ -913,7 +904,7 @@ function hookLines(post: string, hook: string | null) {
   return { label: "Opening", first: 1, last: blank === -1 ? lines.length : blank };
 }
 
-function measureLinkedInPost(
+export function measureLinkedInPost(
   host: Element,
   post: string,
   comment: string,
@@ -936,7 +927,7 @@ function measureLinkedInPost(
   };
 }
 
-function shipChecks(
+export function shipChecks(
   facts: LinkedInRenderFacts,
   post: string,
   comment: string,

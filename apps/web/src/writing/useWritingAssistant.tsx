@@ -183,6 +183,12 @@ export function useWritingAssistant(
       lastMessage && (lastMessage.status ? activeRun(lastMessage.status) : !conversationError),
     );
   const conversationModel = binding?.modelSelection ?? selected?.selection;
+  const conversationModelLabel =
+    options.find(
+      (option) =>
+        option.selection.instanceId === conversationModel?.instanceId &&
+        option.selection.model === conversationModel?.model,
+    )?.label ?? conversationModel?.model;
   const conversationAvailable =
     canOperate &&
     environmentId !== null &&
@@ -465,6 +471,7 @@ export function useWritingAssistant(
       available: conversationAvailable,
       busy: conversationBusy,
       error: conversationError || null,
+      modelLabel: conversationModelLabel,
       thread: binding ? scopeThreadRef(binding.environmentId, binding.threadId) : null,
       messages,
       ...(binding && (conversationDetail.history.hasMoreHistory || conversationDetail.history.error)

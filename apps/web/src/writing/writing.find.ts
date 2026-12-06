@@ -8,6 +8,7 @@ export const WRITING_FIND_IGNORE = "data-whisk-find-ignore";
 
 const FIND_HIGHLIGHT = "whisk-find";
 const ACTIVE_HIGHLIGHT = "whisk-find-active";
+const EDITOR_HIGHLIGHT = "whisk-editor-hl";
 
 /** Ranges of every match in the visible writing, in reading order. Matches never span blocks. */
 export function collectWritingFindRanges(root: Element, query: string): Range[] {
@@ -71,4 +72,54 @@ export function clearWritingFind() {
   if (!highlightsSupported()) return;
   CSS.highlights.delete(FIND_HIGHLIGHT);
   CSS.highlights.delete(ACTIVE_HIGHLIGHT);
+}
+
+/** Finds the exact DOM Range of `quote` inside `root` (across inline nodes and line breaks). */
+export function findTextRangeInElement(root: Element, quote: string): Range | null {
+  if (!quote) return null;
+  let text = "";
+  const segments: { node: Text | null; start: number; end: number }[] = [];
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const value = node.nodeValue ?? "";
+      if (value) {
+        segments.push({ node: node as Text, start: text.length, end: text.length + value.length });
+        text += value;
+      }
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const element = node as Element;
+    if (element.hasAttribute(WRITING_FIND_IGNORE) || element.hasAttribute("hidden")) return;
+    const tag = element.tagName.toLowerCase();
+    if (tag === "br") {
+      segments.push({ node: null, start: text.length, end: text.length + 1 });
+      text += "\n";
+      return;
+    }
+    const block = THREAD_FIND_BLOCK_TAGS.has(tag) || element.hasAttribute("data-li-line");
+    if (block && text.length > 0 && !text.endsWith("\n")) {
+      segments.push({ node: null, start: text.length, end: text.length + 1 });
+      text += "\n";
+    }
+    for (const child of element.childNodes) visit(child);
+  };
+  visit(root);
+  const index = text.indexOf(quote);
+  if (index < 0) return null;
+  const endIndex = index + quote.length;
+  const first = segments.find((segment) => segment.node && segment.end > index);
+  const last = [...segments].reverse().find((segment) => segment.node && segment.start < endIndex);
+  if (!first?.node || !last?.node) return null;
+  const range = root.ownerDocument.createRange();
+  range.setStart(first.node, Math.max(0, index - first.start));
+  range.setEnd(last.node, Math.min(last.end - last.start, endIndex - last.start));
+  return range;
+}
+
+/** Highlights a passage pointed to from Publish's Editor tab without mutating the text. */
+export function paintEditorHighlight(range: Range | null) {
+  if (!highlightsSupported()) return;
+  if (!range) CSS.highlights.delete(EDITOR_HIGHLIGHT);
+  else CSS.highlights.set(EDITOR_HIGHLIGHT, new Highlight(range));
 }
