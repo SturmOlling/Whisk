@@ -679,6 +679,120 @@ it("places the “…more” fold under the third line at every device scale and
   expect(clamped.clientHeight).toBe(120);
 });
 
+function paste(target: Element, data: Record<string, string | File>) {
+  const clipboardData = new DataTransfer();
+  for (const [type, value] of Object.entries(data))
+    if (typeof value === "string") clipboardData.setData(type, value);
+    else clipboardData.items.add(value);
+  target.dispatchEvent(
+    new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+  );
+}
+
+it("pastes a LinkedIn post line for line and keeps multi-line pastes out of the title", async () => {
+  await page.viewport(1440, 900);
+  const { store, kit, assistant } = setup();
+  const documentId = store.getSnapshot().workspace.activeDocumentId;
+  const current = () =>
+    store.getSnapshot().workspace.documents.find((document) => document.id === documentId)!;
+  store.updateDocument(documentId, (document) => ({
+    ...document,
+    linkedInPost: DEFAULT_LINKEDIN_POST,
+  }));
+  store.update((state) => ({ ...state, view: "designed", includeOutline: false }));
+  await using screen = await render(
+    <WritingWorkspace store={store} kit={kit} assistant={assistant} />,
+  );
+  const preview = screen.getByRole("article", { name: "LinkedIn post preview" });
+  await expect.element(preview).toBeVisible();
+  const body = () => preview.element().querySelector(".whisk-editor > p")!;
+  await page.elementLocator(body()).click();
+  // LinkedIn's composer copies one paragraph per line, and the plain text doubles the breaks.
+  paste(screen.getByRole("textbox", { name: "Your writing" }).element(), {
+    "text/html":
+      '<meta charset="utf-8"><div class="ql-editor"><p>2027 bliver et hårdt år.</p>\n<p>Vi har nu en teknologi.</p><p>Til gengæld bliver det SÅ fedt.</p></div>',
+    "text/plain":
+      "2027 bliver et hårdt år.\n\nVi har nu en teknologi.\n\nTil gengæld bliver det SÅ fedt.",
+  });
+  await expect
+    .poll(() => current().blocks)
+    .toEqual([
+      {
+        kind: "paragraph",
+        text: "2027 bliver et hårdt år.\nVi har nu en teknologi.\nTil gengæld bliver det SÅ fedt.",
+      },
+    ]);
+  expect(current().title).toBe("");
+  // A blank line, protected or empty, parts paragraphs as it does on LinkedIn.
+  paste(screen.getByRole("textbox", { name: "Your writing" }).element(), {
+    "text/html": "<p><br></p><p>Next</p><p>⠀</p><p>Last</p>",
+  });
+  await expect
+    .poll(() => current().blocks.map((block) => block.text))
+    .toEqual([
+      "2027 bliver et hårdt år.\nVi har nu en teknologi.\nTil gengæld bliver det SÅ fedt.\nNext",
+      "Last",
+    ]);
+
+  // In Letters, a document without a destination keeps its paragraphs, out of the title.
+  store.updateDocument(
+    documentId,
+    ({ linkedInPost: _post, publishDestination: _to, ...document }) => ({
+      ...document,
+      title: "",
+      text: "",
+      blocks: [{ kind: "paragraph", text: "" }],
+    }),
+  );
+  store.update((state) => ({ ...state, view: "sparse" }));
+  const title = () => screen.container.querySelector(".whisk-editor .whisk-title")!;
+  await expect.poll(() => title().textContent).toBe("");
+  await page.elementLocator(title()).click();
+  paste(screen.getByRole("textbox", { name: "Your writing" }).element(), {
+    "text/html": "<p>One</p><p>Two</p>",
+    "text/plain": "One\nTwo",
+  });
+  await expect.poll(() => current().blocks.map((block) => block.text)).toEqual(["One", "Two"]);
+  expect(current().title).toBe("");
+  await page.elementLocator(title()).click();
+  paste(screen.getByRole("textbox", { name: "Your writing" }).element(), {
+    "text/plain": "A title",
+  });
+  await expect.poll(() => current().title).toBe("A title");
+});
+
+it("opens the LinkedIn profile from the post's author and takes a pasted picture", async () => {
+  await page.viewport(1440, 900);
+  const { store, kit, assistant } = setup();
+  store.updateDocument(store.getSnapshot().workspace.activeDocumentId, (document) => ({
+    ...document,
+    linkedInPost: DEFAULT_LINKEDIN_POST,
+  }));
+  store.update((state) => ({ ...state, view: "designed", publishTab: "ship" }));
+  await using screen = await render(
+    <WritingWorkspace store={store} kit={kit} assistant={assistant} />,
+  );
+  const preview = screen.getByRole("article", { name: "LinkedIn post preview" });
+  await expect.element(preview.getByText("Add your name and picture")).toBeVisible();
+  await preview.getByRole("button", { name: "Edit your LinkedIn profile" }).click();
+  const name = screen.getByRole("textbox", { name: "Name" });
+  await expect.element(name).toHaveFocus();
+  await userEvent.keyboard("Tue");
+  await expect
+    .poll(() => preview.element().querySelector(".whisk-li-who b")?.textContent)
+    .toBe("Tue · You");
+  await expect.element(preview.getByText("Add your name and picture")).not.toBeInTheDocument();
+
+  const canvas = window.document.createElement("canvas");
+  canvas.width = 4;
+  canvas.height = 2;
+  canvas.getContext("2d")!.fillRect(0, 0, 4, 2);
+  const png = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!)));
+  paste(name.element(), { picture: new File([png], "me.png", { type: "image/png" }) });
+  await expect.poll(() => kit.getSnapshot().kit.profile.avatar).toMatch(/^data:image\/jpeg/);
+  expect(kit.getSnapshot().kit.profile.name).toBe("Tue");
+});
+
 it("copies the post and first comment with protected blank lines in plain text and HTML", async () => {
   await page.viewport(1440, 900);
   const { store, kit, assistant } = setup();

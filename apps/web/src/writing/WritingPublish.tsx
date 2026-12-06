@@ -494,19 +494,48 @@ function Avatar({ small = false, src }: { small?: boolean; src?: string | undefi
   );
 }
 
-export function LinkedInCardHead({ profile }: { profile: LinkedInProfile }) {
-  return (
-    <header className="whisk-li-head" aria-label="Post author">
+/** The post's author; clicking it edits the LinkedIn profile the preview shows. */
+export function LinkedInCardHead({
+  profile,
+  onEditProfile,
+}: {
+  profile: LinkedInProfile;
+  onEditProfile?: (() => void) | undefined;
+}) {
+  const unset = !profile.name && !profile.headline && !profile.avatar;
+  const who = (
+    <>
       <Avatar src={profile.avatar} />
-      <div className="whisk-li-who">
+      <span className="whisk-li-who">
         <b>
           {profile.name || LINKEDIN_PROFILE_FALLBACK} <small>· You</small>
         </b>
-        {profile.headline && <span>{profile.headline}</span>}
+        {profile.headline ? (
+          <span>{profile.headline}</span>
+        ) : (
+          unset && onEditProfile && <span>Add your name and picture</span>
+        )}
         <span>
           now · <Globe2 size={12} aria-label="Public" />
         </span>
-      </div>
+      </span>
+    </>
+  );
+  return (
+    <header className="whisk-li-head" aria-label="Post author">
+      {onEditProfile ? (
+        <button
+          type="button"
+          className="whisk-li-author"
+          aria-label="Edit your LinkedIn profile"
+          data-whisk-feature
+          onClick={onEditProfile}
+        >
+          {who}
+        </button>
+      ) : (
+        who
+      )}
       <span className="whisk-li-dots" aria-hidden="true">
         ···
       </span>
@@ -642,12 +671,14 @@ export function LinkedInPureCard({
   comment,
   image,
   loadedImage,
+  onEditProfile,
 }: {
   profile: LinkedInProfile;
   text: string;
   comment: string;
   image?: ResolvedLinkedInPost["image"];
   loadedImage?: LinkedInImage | null;
+  onEditProfile?: (() => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [clamped, setClamped] = useState<string | null>(null);
@@ -667,7 +698,7 @@ export function LinkedInPureCard({
         className="whisk-li-card whisk-li-pure-card"
         aria-label="LinkedIn post as readers see it"
       >
-        <LinkedInCardHead profile={profile} />
+        <LinkedInCardHead profile={profile} onEditProfile={onEditProfile} />
         <div className="whisk-li-pure-text">
           <div className="whisk-li-pure-measure" ref={measureRef} aria-hidden="true" />
           {!expanded && clamped !== null ? (

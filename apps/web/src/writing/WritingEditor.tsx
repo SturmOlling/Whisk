@@ -3,14 +3,20 @@ import { useImperativeHandle, useLayoutEffect, type Ref } from "react";
 import { Extension, Mark, Node, type Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { Fragment, Slice, type Node as ProseMirrorNode, type Schema } from "@tiptap/pm/model";
 import { Plugin, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { is } from "effect/Schema";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { WritingBlock, WritingDocument } from "./writing.logic";
 import type { WritingSelection } from "./WritingReview";
 import { WRITING_FIND_IGNORE, WRITING_FIND_SCOPE } from "./writing.find";
 import { writingEditorBlocks, writingEditorContent, writingOffsetAt } from "./writing.format";
-import { LinkedInLetterStyle } from "./writing.linkedin";
+import {
+  clipboardHtmlLines,
+  LinkedInLetterStyle,
+  linkedInPastedParagraphs,
+} from "./writing.linkedin";
 
 const WritingDocumentNode = Node.create({
   name: "doc",
@@ -119,6 +125,60 @@ function selectBody({ tr }: { tr: Transaction }): boolean {
   return true;
 }
 
+/** A paste's lines as paragraphs of the post, its lines joined by hard breaks. */
+function linkedInPasteSlice(schema: Schema, clipboard: DataTransfer): Slice | null {
+  const html = clipboard.getData("text/html");
+  const text = clipboard.getData("text/plain");
+  if (!html && !text) return null;
+  const lines = html
+    ? clipboardHtmlLines(new DOMParser().parseFromString(html, "text/html").body)
+    : text.split(/\r\n?|\n/);
+  const paragraphs = linkedInPastedParagraphs(lines).map((paragraph) =>
+    schema.nodes.paragraph!.create(
+      null,
+      paragraph
+        .split("\n")
+        .flatMap((line, index): ProseMirrorNode[] => [
+          ...(index ? [schema.nodes.hardBreak!.create()] : []),
+          ...(line ? [schema.text(line)] : []),
+        ]),
+    ),
+  );
+  return paragraphs.length ? new Slice(Fragment.from(paragraphs), 1, 1) : null;
+}
+
+/**
+ * Pastes a post's text as LinkedIn's composer would take it, keeping each pasted line a line,
+ * and never puts more than one line in the title: such a paste goes to the start of the body.
+ * Text copied from Whisk's own editor keeps its paragraphs and formatting.
+ */
+function handleWritingPaste(
+  view: EditorView,
+  event: ClipboardEvent,
+  slice: Slice,
+  linkedIn: boolean,
+): boolean {
+  const clipboard = event.clipboardData;
+  if (!clipboard) return false;
+  const own = clipboard.getData("text/html").includes("data-pm-slice");
+  const pasted = (linkedIn && !own && linkedInPasteSlice(view.state.schema, clipboard)) || slice;
+  const { doc, selection } = view.state;
+  const titleEnd = doc.firstChild!.nodeSize;
+  const inTitle = selection.from < titleEnd;
+  const lines = pasted.content.textBetween(0, pasted.content.size, "\n", "\n");
+  if (!(inTitle && lines.includes("\n")) && pasted === slice) return false;
+  const tr = view.state.tr;
+  if (inTitle && lines.includes("\n")) {
+    // The selected part of the title goes, and the paste lands where the body begins.
+    const bodyStart = Selection.near(doc.resolve(titleEnd)).from;
+    tr.setSelection(TextSelection.create(doc, bodyStart, Math.max(bodyStart, selection.to)));
+    tr.replaceSelection(pasted);
+    tr.delete(selection.from, Math.min(selection.to, titleEnd - 1));
+  } else tr.replaceSelection(pasted);
+  view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
+  return true;
+}
+
 function selectionFor(editor: Editor, documentId: string): WritingSelection | null {
   const { from, to, empty } = editor.state.selection;
   if (empty) return null;
@@ -166,6 +226,7 @@ export function WritingEditor({
   document,
   hidden,
   hideTitle = false,
+  linkedInPaste = false,
   audience,
   readOnly = false,
   autoFocus = false,
@@ -176,6 +237,8 @@ export function WritingEditor({
   document: WritingDocument;
   hidden: boolean;
   hideTitle?: boolean;
+  /** Pastes as LinkedIn's composer does, for a document that is a LinkedIn post. */
+  linkedInPaste?: boolean;
   audience: string;
   readOnly?: boolean;
   autoFocus?: boolean;
@@ -198,6 +261,7 @@ export function WritingEditor({
         spellcheck: "true",
         [WRITING_FIND_SCOPE]: "",
       },
+      handlePaste: (view, event, slice) => handleWritingPaste(view, event, slice, linkedInPaste),
       decorations: ({ doc }) =>
         audience
           ? DecorationSet.create(doc, [

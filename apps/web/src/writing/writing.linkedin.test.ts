@@ -4,6 +4,7 @@ import {
   LINKEDIN_COMMENT_LIMIT,
   linkedInClipboard,
   letterStyledText,
+  linkedInPastedParagraphs,
   linkedInPostText,
   plainLetterText,
 } from "./writing.linkedin";
@@ -180,4 +181,17 @@ it("keeps each document's Publish destination, including documents from before t
   expect(writingPublishDestination({ ...draft, design: { ...draft.design, layout: "note" } })).toBe(
     "page",
   );
+});
+
+it("pastes lines as LinkedIn shows them: following lines stay together, blank lines part them", () => {
+  expect(linkedInPastedParagraphs(["One", "Two", "Three"])).toEqual(["One\nTwo\nThree"]);
+  // The first line continues the line being written, so a leading blank line breaks it.
+  expect(linkedInPastedParagraphs(["", "One", "", "Two", "Three", " "])).toEqual([
+    "\nOne",
+    "Two\nThree",
+  ]);
+  expect(linkedInPastedParagraphs(["", "", "One"])).toEqual(["", "One"]);
+  // A protected blank line is a blank line, and further blank lines open the next paragraph.
+  expect(linkedInPastedParagraphs(["One", "\u2800", "", "Two"])).toEqual(["One", "\nTwo"]);
+  expect(linkedInPastedParagraphs(["", "\u2800"])).toEqual([]);
 });

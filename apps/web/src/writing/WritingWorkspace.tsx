@@ -578,6 +578,7 @@ export function WritingWorkspace({
   const panelBeforeReview = useRef<WritingWorkspaceState["rightPanel"]>(null);
   const appRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<WritingEditorHandle>(null);
+  const profileNameRef = useRef<HTMLInputElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const featureHovered = useRef(false);
@@ -686,6 +687,15 @@ export function WritingWorkspace({
     if (tab !== publishTab)
       appRef.current?.querySelector("[data-publish] > .whisk-pane-body")?.scrollTo(0, 0);
     store.update((state) => ({ ...state, publishTab: tab, designedPanel: "styles" }));
+  };
+  /** Opens the LinkedIn profile the preview shows, from the post's author line. */
+  const editProfile = () => {
+    setPublishTab("style");
+    window.requestAnimationFrame(() => {
+      const name = profileNameRef.current;
+      name?.scrollIntoView({ block: "nearest" });
+      name?.focus({ preventScroll: true });
+    });
   };
   const insertSign = (sign: string) => {
     const target = signTarget.current;
@@ -1774,7 +1784,9 @@ export function WritingWorkspace({
                           else if (event.target.closest(".whisk-editor")) signTarget.current = null;
                         }}
                       >
-                        {linkedIn && <LinkedInCardHead profile={profile} />}
+                        {linkedIn && (
+                          <LinkedInCardHead profile={profile} onEditProfile={editProfile} />
+                        )}
                         {linkedIn && resolvedPost && (
                           <LinkedInSlotLines
                             parts={resolvedPost.before}
@@ -1810,6 +1822,7 @@ export function WritingWorkspace({
                           document={document}
                           hidden={workspace.view === "review"}
                           hideTitle={Boolean(linkedIn && !linkedIn.includeTitle)}
+                          linkedInPaste={destination === "linkedin"}
                           audience={designed && !linkedIn ? document.design.audience : ""}
                           autoFocus={
                             workspace.view === "sparse" && !document.title && !document.text
@@ -1881,6 +1894,7 @@ export function WritingWorkspace({
                           comment={commentText}
                           image={resolvedPost?.image}
                           loadedImage={loadedPostImage}
+                          onEditProfile={editProfile}
                         />
                       )}
                       {linkedIn && document.assistance?.outline.length ? (
@@ -2127,6 +2141,7 @@ export function WritingWorkspace({
               <PublishStyle
                 kit={kit}
                 status={kitStatus}
+                nameRef={profileNameRef}
                 onKit={kitStore.update}
                 onImport={(raw) => kitStore.importJson(raw)}
                 onExport={() =>

@@ -247,3 +247,117 @@ export function linkedInClipboard(text: string, protectBlankLines: boolean) {
     html: lines.map((line) => `<p>${line ? escapeHtml(line) : "<br>"}</p>`).join(""),
   };
 }
+
+const BLOCK_TAGS = new Set([
+  "ADDRESS",
+  "ARTICLE",
+  "ASIDE",
+  "BLOCKQUOTE",
+  "DD",
+  "DIV",
+  "DL",
+  "DT",
+  "FIGCAPTION",
+  "FIGURE",
+  "FOOTER",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "HEADER",
+  "HR",
+  "LI",
+  "MAIN",
+  "OL",
+  "P",
+  "PRE",
+  "SECTION",
+  "TABLE",
+  "TD",
+  "TH",
+  "TR",
+  "UL",
+]);
+const SKIPPED_TAGS = new Set(["HEAD", "META", "NOSCRIPT", "SCRIPT", "STYLE", "TEMPLATE", "TITLE"]);
+
+/**
+ * The lines pasted HTML shows, read as LinkedIn's composer reads them: every block and every
+ * line break ends a line, and an empty block is a blank line.
+ */
+export function clipboardHtmlLines(root: Node): string[] {
+  const lines: string[] = [];
+  let current = "";
+  const flush = () => {
+    lines.push(current.replace(/^ +| +$/g, "").replaceAll(" ", " "));
+    current = "";
+  };
+  const visit = (node: Node, pre: boolean) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.textContent ?? "";
+      if (!pre) current += text.replace(/[ \t\r\n\f]+/g, " ");
+      else
+        for (const [index, part] of text.split(/\r\n?|\n/).entries()) {
+          if (index) flush();
+          current += part;
+        }
+      return;
+    }
+    const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : null;
+    if (!element && node.nodeType !== Node.DOCUMENT_NODE && node.nodeType !== 11) return;
+    const tag = element?.tagName.toUpperCase() ?? "";
+    if (SKIPPED_TAGS.has(tag)) return;
+    if (tag === "BR") {
+      flush();
+      return;
+    }
+    const block = BLOCK_TAGS.has(tag);
+    if (block) {
+      if (current.trim()) flush();
+      else current = "";
+    }
+    const before = lines.length;
+    for (const child of node.childNodes) visit(child, pre || tag === "PRE");
+    if (!block) return;
+    if (current.trim()) flush();
+    else {
+      current = "";
+      // An empty paragraph is a blank line; one that ended in a line break already made it.
+      if (lines.length === before) lines.push("");
+    }
+  };
+  visit(root, false);
+  if (current.trim()) flush();
+  return lines;
+}
+
+/** A line that shows nothing, including a blank line protected for LinkedIn. */
+const isBlankLine = (line: string) => !line.replaceAll(LINKEDIN_BLANK_LINE, "").trim();
+
+/**
+ * Pasted lines as the post's paragraphs, the way LinkedIn's composer takes them: the first line
+ * continues the line being written, lines that follow each other stay one paragraph, joined by
+ * line breaks, and a blank line starts the next paragraph. Further blank lines open that
+ * paragraph, and blank lines at the end are dropped.
+ */
+export function linkedInPastedParagraphs(lines: readonly string[]): string[] {
+  if (lines.every(isBlankLine)) return [];
+  const paragraphs: string[] = [];
+  let current: string[] = [];
+  let blanks = 0;
+  for (const [index, line] of lines.entries()) {
+    if (index && isBlankLine(line)) {
+      blanks += 1;
+      continue;
+    }
+    if (blanks) {
+      paragraphs.push(current.join("\n"));
+      current = Array.from({ length: blanks - 1 }, () => "");
+    }
+    current.push(isBlankLine(line) ? "" : line);
+    blanks = 0;
+  }
+  paragraphs.push(current.join("\n"));
+  return paragraphs;
+}

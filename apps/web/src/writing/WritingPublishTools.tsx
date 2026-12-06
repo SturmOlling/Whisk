@@ -1,6 +1,6 @@
 /* oxlint-disable shadcn/no-unknown-classes -- Publish uses the feature stylesheet. */
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Download, GripVertical, Search, Trash2, Upload, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { ClipboardPaste, Download, GripVertical, Search, Trash2, Upload, X } from "lucide-react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { randomUUID } from "../lib/utils";
 import {
@@ -988,7 +988,7 @@ function EpisodeThumb({
 }
 
 /** A square avatar small enough to keep in the kit. */
-async function avatarDataUrl(file: File): Promise<string> {
+async function avatarDataUrl(file: Blob): Promise<string> {
   if (!file.type.startsWith("image/")) throw new Error("Choose an image for the avatar.");
   const bitmap = await createImageBitmap(file);
   const size = 96;
@@ -1013,9 +1013,23 @@ async function avatarDataUrl(file: File): Promise<string> {
   return canvas.toDataURL("image/jpeg", 0.85);
 }
 
+/** The first picture among pasted or dropped files. */
+const pictureIn = (data: DataTransfer | null) =>
+  [...(data?.files ?? [])].find((file) => file.type.startsWith("image/")) ?? null;
+
+/** The first picture on the clipboard, such as one copied from a LinkedIn profile. */
+async function clipboardPicture(): Promise<Blob> {
+  for (const item of await navigator.clipboard.read()) {
+    const type = item.types.find((candidate) => candidate.startsWith("image/"));
+    if (type) return item.getType(type);
+  }
+  throw new Error("There is no picture on the clipboard. Copy one first, then paste it here.");
+}
+
 export function PublishStyle({
   kit,
   status,
+  nameRef,
   onKit,
   onImport,
   onExport,
@@ -1025,6 +1039,8 @@ export function PublishStyle({
 }: {
   kit: LinkedInKit;
   status: PublishKitStatus;
+  /** The profile's name field, which the post preview's author line focuses. */
+  nameRef?: Ref<HTMLInputElement>;
   onKit: (change: (kit: LinkedInKit) => LinkedInKit) => void;
   onImport: (raw: string) => void;
   onExport: () => void;
@@ -1035,8 +1051,19 @@ export function PublishStyle({
   const [error, setError] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const avatarRef = useRef<HTMLInputElement>(null);
+  const [pictureError, setPictureError] = useState<string | null>(null);
+  const [dropping, setDropping] = useState(false);
   const setProfile = (values: Partial<LinkedInKit["profile"]>) =>
     onKit((current) => ({ ...current, profile: { ...current.profile, ...values } }));
+  const takePicture = (picture: Blob | Promise<Blob>) => {
+    setPictureError(null);
+    Promise.resolve(picture)
+      .then(avatarDataUrl)
+      .then((avatar) => setProfile({ avatar }))
+      .catch((cause: unknown) =>
+        setPictureError(cause instanceof Error ? cause.message : "The picture could not be used."),
+      );
+  };
   return (
     <div className="whisk-style">
       {status.notice && (
@@ -1067,11 +1094,20 @@ export function PublishStyle({
           onChange={(event) => onKit((current) => ({ ...current, houseStyle: event.target.value }))}
         />
       </section>
-      <section aria-label="Profile">
-        <h4>Profile · shown in the preview</h4>
+      <section
+        aria-label="LinkedIn profile"
+        onPaste={(event) => {
+          const picture = pictureIn(event.clipboardData);
+          if (!picture) return;
+          event.preventDefault();
+          takePicture(picture);
+        }}
+      >
+        <h4>LinkedIn profile · shown in the preview</h4>
         <label className="whisk-field">
           <span>Name</span>
           <input
+            ref={nameRef}
             placeholder="Your name"
             maxLength={2_000}
             value={kit.profile.name}
@@ -1087,7 +1123,24 @@ export function PublishStyle({
             onChange={(event) => setProfile({ headline: event.target.value })}
           />
         </label>
-        <div className="whisk-fmt-row whisk-style-avatar">
+        <div
+          className="whisk-fmt-row whisk-style-avatar"
+          data-dropping={dropping || undefined}
+          onDragOver={(event) => {
+            if (![...event.dataTransfer.items].some((item) => item.type.startsWith("image/")))
+              return;
+            event.preventDefault();
+            setDropping(true);
+          }}
+          onDragLeave={() => setDropping(false)}
+          onDrop={(event) => {
+            setDropping(false);
+            const picture = pictureIn(event.dataTransfer);
+            if (!picture) return;
+            event.preventDefault();
+            takePicture(picture);
+          }}
+        >
           <span
             className="whisk-li-avatar"
             aria-hidden="true"
@@ -1102,6 +1155,14 @@ export function PublishStyle({
             onClick={() => avatarRef.current?.click()}
           >
             {kit.profile.avatar ? "Change picture" : "Add a picture"}
+          </button>
+          <button
+            type="button"
+            className="whisk-fmt-button"
+            data-small
+            onClick={() => takePicture(clipboardPicture())}
+          >
+            <ClipboardPaste size={13} aria-hidden="true" /> Paste picture
           </button>
           {kit.profile.avatar && (
             <button
@@ -1127,18 +1188,19 @@ export function PublishStyle({
             onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = "";
-              if (!file) return;
-              setError(null);
-              avatarDataUrl(file)
-                .then((avatar) => setProfile({ avatar }))
-                .catch((cause: unknown) =>
-                  setError(
-                    cause instanceof Error ? cause.message : "The picture could not be used.",
-                  ),
-                );
+              if (file) takePicture(file);
             }}
           />
         </div>
+        <p className="whisk-panel-hint">
+          On LinkedIn, right-click your profile picture and choose Copy Image, then paste it here.
+          You can also drop a picture on it or choose a file.
+        </p>
+        {pictureError && (
+          <p className="whisk-images-error" role="alert">
+            {pictureError}
+          </p>
+        )}
       </section>
       <section aria-label="Kit">
         <h4>Kit · formats, faces, signs, style and profile</h4>
