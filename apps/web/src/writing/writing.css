@@ -2898,6 +2898,36 @@
   border-radius: 4px;
   background: rgb(245 240 232 / 82%);
 }
+.whisk-images-pick {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.whisk-images-pick:focus-visible {
+  outline: 2px solid var(--whisk-green);
+  outline-offset: 2px;
+}
+.whisk-images-pick:hover .whisk-images-thumb:not([data-current]) {
+  border-color: #a9b3a5;
+}
+.whisk-images-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.whisk-images-status {
+  flex-basis: 100%;
+  color: var(--whisk-muted);
+  font-size: 12px;
+}
+.whisk-images-status:empty {
+  display: none;
+}
 /* Style tab */
 .whisk-style {
   display: flex;

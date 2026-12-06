@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { DEFAULT_LINKEDIN_POST, linkedInPostText } from "./writing.linkedin";
+import * as Schema from "effect/Schema";
+import { DEFAULT_LINKEDIN_POST, LinkedInPost, linkedInPostText } from "./writing.linkedin";
 import {
+  addPostImage,
+  choosePostImage,
   DEFAULT_LINKEDIN_KIT,
   SERIES_POST_FORMAT,
   applyLinkedInFormat,
@@ -12,7 +15,10 @@ import {
   migrateLinkedInFields,
   moveSlot,
   nextLinkedInPost,
+  postImageChoices,
+  postImagePath,
   progressBar,
+  removePostImage,
   renderTemplate,
   resetLinkedInSlot,
   resolveLinkedInPost,
@@ -278,5 +284,68 @@ describe("kit", () => {
       "bliv-forfremmet-dagbog",
     );
     expect(seriesSlug({ id: "a-b/c", name: "★★★" })).toBe("series-abc");
+  });
+});
+
+describe("post images", () => {
+  const post = { ...DEFAULT_LINKEDIN_POST, episode: 2 };
+
+  it("shows the series image until the post chooses another, and none when asked", () => {
+    expect(resolveLinkedInPost(post, series).image?.path).toBe("publish/launch-week/02.gif");
+    const added = addPostImage(post, "publish/posts/launch-1a2b3c4d.png");
+    expect(resolveLinkedInPost(added, series).image?.path).toBe(
+      "publish/posts/launch-1a2b3c4d.png",
+    );
+    expect(postImageChoices(added, series)).toEqual([
+      { path: "publish/launch-week/02.gif", source: "series" },
+      { path: "publish/posts/launch-1a2b3c4d.png", source: "post" },
+    ]);
+    const back = choosePostImage(added, "publish/launch-week/02.gif");
+    expect(resolveLinkedInPost(back, series).image?.path).toBe("publish/launch-week/02.gif");
+    // No image and no image slot: the card has no image at all.
+    expect(resolveLinkedInPost(choosePostImage(added, ""), series).image).toBeUndefined();
+  });
+
+  it("shows an added image in a post without a series", () => {
+    const added = addPostImage(DEFAULT_LINKEDIN_POST, "publish/posts/post-1.png");
+    expect(resolveLinkedInPost(added).image?.path).toBe("publish/posts/post-1.png");
+    expect(addPostImage(added, "publish/posts/post-1.png").images).toHaveLength(1);
+  });
+
+  it("falls back to the series image when the shown image is taken off or missing", () => {
+    const added = addPostImage(post, "publish/posts/a.png");
+    const removed = removePostImage(added, "publish/posts/a.png");
+    expect(removed.images).toEqual([]);
+    expect(removed.shownImage).toBeUndefined();
+    expect(resolveLinkedInPost(removed, series).image?.path).toBe("publish/launch-week/02.gif");
+    const stale = { ...post, shownImage: "publish/posts/gone.png" };
+    expect(resolveLinkedInPost(stale, series).image?.path).toBe("publish/launch-week/02.gif");
+    // Taking off another image keeps the choice.
+    const two = addPostImage(addPostImage(post, "publish/posts/a.png"), "publish/posts/b.png");
+    expect(removePostImage(two, "publish/posts/a.png").shownImage).toBe("publish/posts/b.png");
+  });
+
+  it("keeps at most 20 images and none of them for the next post", () => {
+    let many = DEFAULT_LINKEDIN_POST;
+    for (let index = 0; index < 20; index++)
+      many = addPostImage(many, `publish/posts/${index}.png`);
+    expect(() => addPostImage(many, "publish/posts/more.png")).toThrow(/at most 20/);
+    const next = nextLinkedInPost(many, undefined);
+    expect(next.images).toBeUndefined();
+    expect(next.shownImage).toBeUndefined();
+  });
+
+  it("round-trips through the document schema and keeps loading posts without images", () => {
+    const added = addPostImage(post, "publish/posts/a.png");
+    const decode = Schema.decodeUnknownSync(LinkedInPost);
+    expect(decode(JSON.parse(JSON.stringify(added)))).toEqual(added);
+    expect(decode({ ...post })).toEqual(post);
+  });
+
+  it("names post image files after the post", () => {
+    expect(postImagePath("Twelve years · ready!", "1a2b3c4d", "png")).toBe(
+      "publish/posts/twelve-years-ready-1a2b3c4d.png",
+    );
+    expect(postImagePath("", "1a2b3c4d", "gif")).toBe("publish/posts/post-1a2b3c4d.gif");
   });
 });

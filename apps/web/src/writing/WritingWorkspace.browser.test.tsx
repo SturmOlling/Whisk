@@ -1033,6 +1033,12 @@ it("saves selection to Mine, filters Signs with mono legend, edits Style and pro
   await tools.getByRole("button", { name: "Apply to this post" }).click();
   await tools.getByRole("button", { name: "Images", exact: true }).click();
   await expect.element(tools.getByText(/Save the project to a folder to add images/)).toBeVisible();
+  // A pasted image in a browser-only project leads to the folder notice, never into the text.
+  await tools.getByRole("button", { name: "Ship", exact: true }).click();
+  const shot = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
+  paste(editor.element(), { picture: shot });
+  await expect.element(tools.getByText(/Save the project to a folder to add images/)).toBeVisible();
+  expect(writtenImages.size).toBe(0);
 
   const projectId = store.getSnapshot().workspace.documents[0]!.projectId;
   store.update((state) => ({
@@ -1053,7 +1059,9 @@ it("saves selection to Mine, filters Signs with mono legend, edits Style and pro
   await expect
     .element(tools.getByRole("button", { name: /Drop a GIF, PNG or MP4 for post 01/ }))
     .toBeVisible();
-  const fileInput = tools.element().querySelector<HTMLInputElement>('input[type="file"]')!;
+  const fileInput = tools
+    .element()
+    .querySelector<HTMLInputElement>('input[aria-label="Choose a series image"]')!;
   const png = new File([new Uint8Array([137, 80, 78, 71])], "day01.png", { type: "image/png" });
   const transfer = new DataTransfer();
   transfer.items.add(png);
@@ -1061,6 +1069,43 @@ it("saves selection to Mine, filters Signs with mono legend, edits Style and pro
   fileInput.dispatchEvent(new Event("change", { bubbles: true }));
   await expect.poll(() => writtenImages.size).toBe(1);
   await expect.element(preview.getByRole("figure", { name: "Post image" })).toBeVisible();
+  await expect
+    .element(tools.getByRole("radio", { name: "Series · 01" }))
+    .toHaveAttribute("aria-checked", "true");
+
+  // An image pasted into the post text is saved beside the posts and shown instead.
+  paste(editor.element(), { picture: shot });
+  await expect.poll(() => writtenImages.size).toBe(2);
+  const postImage = [...writtenImages.keys()].find((path) => path.startsWith("publish/posts/"))!;
+  const linkedInPost = () =>
+    store.getSnapshot().workspace.documents.find((document) => document.id === docId)!
+      .linkedInPost!;
+  expect(linkedInPost()).toMatchObject({ images: [postImage], shownImage: postImage });
+  expect(store.getSnapshot().workspace.documents.find((d) => d.id === docId)!.text).toBe(
+    "Keep this phrase",
+  );
+  await expect
+    .element(tools.getByRole("radio", { name: "Image 1" }))
+    .toHaveAttribute("aria-checked", "true");
+  await expect.element(tools.getByRole("button", { name: "Copy image" })).toBeVisible();
+
+  // Choosing no image leaves the format's empty slot; choosing again shows it.
+  await tools.getByRole("radio", { name: "No image" }).click();
+  await expect.element(preview.getByRole("figure", { name: "Image slot" })).toBeVisible();
+  expect(linkedInPost().shownImage).toBe("");
+  await tools.getByRole("radio", { name: "Image 1" }).click();
+  await expect.element(preview.getByRole("figure", { name: "Post image" })).toBeVisible();
+  await tools.getByRole("button", { name: "Ship", exact: true }).click();
+  await expect.element(tools.getByRole("button", { name: "Copy image" })).toBeVisible();
+  await tools.getByRole("button", { name: "Images", exact: true }).click();
+
+  // Taking the post's image off shows the series image again; its file stays in the folder.
+  await tools.getByRole("button", { name: "Take off this post" }).click();
+  expect(linkedInPost().images).toEqual([]);
+  expect(writtenImages.has(postImage)).toBe(true);
+  await expect
+    .element(tools.getByRole("radio", { name: "Series · 01" }))
+    .toHaveAttribute("aria-checked", "true");
   await tools.getByRole("button", { name: "Take the image off post 01" }).click();
   await expect.element(preview.getByRole("figure", { name: "Image slot" })).toBeVisible();
 });

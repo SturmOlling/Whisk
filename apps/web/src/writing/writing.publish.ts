@@ -4,6 +4,7 @@ import {
   LINKEDIN_COMMENT_LIMIT,
   LINKEDIN_FIELD_LENGTH,
   LINKEDIN_MAX_EPISODE,
+  LINKEDIN_POST_IMAGE_LIMIT,
   LINKEDIN_SLOT_LIMIT,
   LinkedInSlot,
   styleText,
@@ -307,6 +308,7 @@ export function resolveLinkedInPost(
     ? renderTemplate(commentSlot.template, values).slice(0, LINKEDIN_COMMENT_LIMIT)
     : undefined;
   const imageSlot = slots.find((slot) => slot.kind === "image");
+  const imagePath = shownPostImage(settings, series);
   return {
     values,
     before,
@@ -323,15 +325,80 @@ export function resolveLinkedInPost(
         settings.firstComment !== commentRendered,
     },
     image:
-      imageSlot || (settings.episode !== undefined && series?.images[String(settings.episode)])
+      imageSlot || imagePath
         ? {
             slot: imageSlot ?? { ...newSlot("image"), id: "image" },
             caption: imageSlot ? renderTemplate(imageSlot.template, values) : "",
-            path:
-              settings.episode === undefined ? undefined : series?.images[String(settings.episode)],
+            path: imagePath,
           }
         : undefined,
   };
+}
+
+/** An image a post can show: one added to the post, or its series image for the episode. */
+export interface PostImageChoice {
+  readonly path: string;
+  readonly source: "post" | "series";
+}
+
+/** The images a post can show, its series image first. */
+export function postImageChoices(
+  settings: LinkedInPostSettings,
+  series?: Pick<LinkedInSeries, "images"> | undefined,
+): readonly PostImageChoice[] {
+  const seriesImage =
+    settings.episode === undefined ? undefined : series?.images[String(settings.episode)];
+  const own = (settings.images ?? []).filter((path) => path !== seriesImage);
+  return [
+    ...(seriesImage ? [{ path: seriesImage, source: "series" as const }] : []),
+    ...own.map((path) => ({ path, source: "post" as const })),
+  ];
+}
+
+/**
+ * The image the post shows. Without a choice it is the series image for the episode; a choice
+ * that is no longer among the post's images falls back to it too.
+ */
+function shownPostImage(
+  settings: LinkedInPostSettings,
+  series?: Pick<LinkedInSeries, "images"> | undefined,
+): string | undefined {
+  const choices = postImageChoices(settings, series);
+  const seriesImage = choices.find((choice) => choice.source === "series")?.path;
+  const shown = settings.shownImage;
+  if (shown === "") return undefined;
+  if (shown !== undefined && choices.some((choice) => choice.path === shown)) return shown;
+  return seriesImage;
+}
+
+/** Adds an image to the post and shows it. */
+export function addPostImage(settings: LinkedInPostSettings, path: string): LinkedInPostSettings {
+  const images = settings.images ?? [];
+  if (images.includes(path)) return { ...settings, shownImage: path };
+  if (images.length >= LINKEDIN_POST_IMAGE_LIMIT)
+    throw new Error(`A post can keep at most ${LINKEDIN_POST_IMAGE_LIMIT} images.`);
+  return { ...settings, images: [...images, path], shownImage: path };
+}
+
+/** Takes an image off the post. Its file stays in the project folder. */
+export function removePostImage(
+  settings: LinkedInPostSettings,
+  path: string,
+): LinkedInPostSettings {
+  const { shownImage, ...rest } = settings;
+  return {
+    ...rest,
+    images: (settings.images ?? []).filter((item) => item !== path),
+    ...(shownImage === undefined || shownImage === path ? {} : { shownImage }),
+  };
+}
+
+/** Shows one of the post's images, or none with an empty path. */
+export function choosePostImage(
+  settings: LinkedInPostSettings,
+  path: string,
+): LinkedInPostSettings {
+  return { ...settings, shownImage: path };
 }
 
 /**
@@ -543,15 +610,23 @@ export const DEFAULT_LINKEDIN_KIT: LinkedInKit = {
   formats: [SERIES_POST_FORMAT],
 };
 
+/** A file-safe name made from a title, or empty when nothing in it is safe. */
+function fileSlug(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+}
+
 /** A file-safe folder name for a series' images. */
 export function seriesSlug(series: Pick<LinkedInSeries, "id" | "name">): string {
-  return (
-    series.name
-      .normalize("NFKD")
-      .replace(/\p{M}+/gu, "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || `series-${series.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8)}`
-  );
+  return fileSlug(series.name) || `series-${series.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8)}`;
+}
+
+/** Where an image added to a post is kept in its project folder. */
+export function postImagePath(title: string, id: string, extension: string): string {
+  return `publish/posts/${fileSlug(title) || "post"}-${id}.${extension}`;
 }

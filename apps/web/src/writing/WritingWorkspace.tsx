@@ -123,7 +123,6 @@ import {
   PublishImages,
   PublishSigns,
   PublishStyle,
-  readImageFile,
   useCachedImage,
   useImageCache,
 } from "./WritingPublishTools";
@@ -137,13 +136,19 @@ import {
   type LinkedInTextStyle,
 } from "./writing.linkedin";
 import { createPublishKitStore, type PublishKitStore } from "./writing.kit";
+import { postImageFileIn, readImageFile } from "./writing.images";
 import {
+  addPostImage,
   applyLinkedInFormat,
+  choosePostImage,
   editLinkedInComment,
   editLinkedInSlot,
   linkedInFormatFromPost,
   nextLinkedInPost,
   normalizeSlots,
+  postImageChoices,
+  postImagePath,
+  removePostImage,
   resetLinkedInSlot,
   resolveLinkedInPost,
   seriesSlug,
@@ -915,6 +920,46 @@ export function WritingWorkspace({
       images: { ...current.images, [episodeKey]: path },
     }));
   };
+  const [postImageNotice, setPostImageNotice] = useState<string | null>(null);
+  /** Saves an image beside the posts and shows it in the post it was added to. */
+  const addImageToPost = async (file: Blob) => {
+    const folder = currentProject.folder;
+    if (!folder || !folders?.images) throw new Error("Save the project to a folder to add images.");
+    const documentId = document.id;
+    const { extension, base64 } = await readImageFile(file);
+    const path = postImagePath(document.title, randomUUID().slice(0, 8), extension);
+    await folders.images.write(folder, path, base64);
+    imageCache?.put(path, { url: URL.createObjectURL(file), mimeType: file.type });
+    setPostImageNotice(null);
+    store.updateDocument(documentId, (current) => ({
+      ...current,
+      linkedInPost: addPostImage(current.linkedInPost ?? DEFAULT_LINKEDIN_POST, path),
+    }));
+  };
+  const pasteImage = useEffectEvent((event: ClipboardEvent) => {
+    if (!linkedIn || choosing || event.defaultPrevented) return;
+    // The profile picture takes its own pastes.
+    if (event.target instanceof Element && event.target.closest("[data-whisk-own-paste]")) return;
+    const file = postImageFileIn(event.clipboardData);
+    if (!file) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setPostImageNotice(null);
+    // Without a folder, the Images tab says how to get one.
+    if (!currentProject.folder || !folders?.images) return setPublishTab("images");
+    addImageToPost(file).catch((cause: unknown) => {
+      setPostImageNotice(
+        cause instanceof Error ? cause.message : "The pasted image could not be saved.",
+      );
+      setPublishTab("images");
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an image pasted anywhere in Publish is added to the post before the editor sees it
+  useEffect(() => {
+    const listener = (event: ClipboardEvent) => pasteImage(event);
+    window.addEventListener("paste", listener, true);
+    return () => window.removeEventListener("paste", listener, true);
+  }, []);
   const removeSeriesImage = () => {
     if (!series || linkedIn?.episode === undefined) return;
     const episodeKey = String(linkedIn.episode);
@@ -2134,6 +2179,12 @@ export function WritingWorkspace({
                 episode={linkedIn.episode}
                 folder={Boolean(currentProject.folder && folders?.images)}
                 imageCache={imageCache}
+                choices={postImageChoices(linkedIn, series)}
+                shown={resolvedPost?.image?.path}
+                notice={postImageNotice}
+                onAdd={addImageToPost}
+                onChoose={(path) => updateLinkedIn((current) => choosePostImage(current, path))}
+                onTakeOff={(path) => updateLinkedIn((current) => removePostImage(current, path))}
                 onUpload={uploadSeriesImage}
                 onRemove={removeSeriesImage}
               />
@@ -2161,6 +2212,11 @@ export function WritingWorkspace({
               <PublishShip
                 post={postText}
                 comment={commentText}
+                image={
+                  loadedPostImage && resolvedPost?.image?.path
+                    ? { image: loadedPostImage, path: resolvedPost.image.path }
+                    : null
+                }
                 hook={resolvedPost?.hook ? resolvedPost.hook.shown : null}
                 commentMax={resolvedPost?.comment.slot?.maxCharsPerLine}
                 protect={protectBlankLines}

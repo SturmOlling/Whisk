@@ -1,6 +1,15 @@
 /* oxlint-disable shadcn/no-unknown-classes -- Publish uses the feature stylesheet. */
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { ClipboardPaste, Download, GripVertical, Search, Trash2, Upload, X } from "lucide-react";
+import {
+  ClipboardPaste,
+  Copy,
+  Download,
+  GripVertical,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { randomUUID } from "../lib/utils";
 import {
@@ -22,10 +31,20 @@ import {
   type LinkedInFormat,
   type LinkedInKit,
   type LinkedInSeries,
+  type PostImageChoice,
 } from "./writing.publish";
 import { SIGN_FILTERS, SIGN_GROUPS, type SignFilter } from "./writing.signs";
 import type { PublishKitStatus } from "./writing.kit";
 import type { LinkedInImage } from "./WritingPublish";
+import {
+  IMAGE_ACCEPT,
+  canCopyImage,
+  clipboardImage,
+  copyImage,
+  imageNoun,
+  postImageFileIn,
+  saveImage,
+} from "./writing.images";
 
 const pad = (episode: number) => String(episode).padStart(2, "0");
 
@@ -796,35 +815,6 @@ export function PublishSigns({
   );
 }
 
-const IMAGE_TYPES: Readonly<Record<string, string>> = {
-  "image/png": "png",
-  "image/gif": "gif",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "video/mp4": "mp4",
-};
-const IMAGE_MAX_BYTES = 15 * 1024 * 1024;
-
-function base64Of(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener("load", () => {
-      const result = String(reader.result);
-      resolve(result.slice(result.indexOf(",") + 1));
-    });
-    reader.addEventListener("error", () => reject(new Error("The file could not be read.")));
-    reader.readAsDataURL(file);
-  });
-}
-
-/** Reads an image file for upload: its type, extension and contents. */
-export async function readImageFile(file: File) {
-  const extension = IMAGE_TYPES[file.type];
-  if (!extension) throw new Error("Use a GIF, PNG, JPEG, WebP or MP4 file.");
-  if (file.size > IMAGE_MAX_BYTES) throw new Error("Images and clips can be at most 15 MB.");
-  return { extension, base64: await base64Of(file) };
-}
-
 function Thumb({
   label,
   image,
@@ -846,11 +836,92 @@ function Thumb({
   );
 }
 
+function PathThumb({
+  label,
+  path,
+  current,
+  imageCache,
+}: {
+  label: string;
+  path: string | undefined;
+  current: boolean;
+  imageCache: ImageCache | null;
+}) {
+  return <Thumb label={label} image={useCachedImage(imageCache, path)} current={current} />;
+}
+
+/** Copies the shown image, or saves it when the clipboard can't carry it. */
+function ShownImageActions({
+  path,
+  imageCache,
+  onTakeOff,
+}: {
+  path: string;
+  imageCache: ImageCache | null;
+  onTakeOff: (() => void) | undefined;
+}) {
+  const image = useCachedImage(imageCache, path);
+  const [status, setStatus] = useState("");
+  const noun = image ? imageNoun(image.mimeType) : "image";
+  return (
+    <div className="whisk-images-actions">
+      {image && canCopyImage(image.mimeType) ? (
+        <button
+          type="button"
+          className="whisk-fmt-button"
+          data-primary
+          data-small
+          onClick={() => {
+            copyImage(image).then(
+              () => setStatus("Image copied. Paste it into your LinkedIn post."),
+              (cause: unknown) =>
+                setStatus(cause instanceof Error ? cause.message : "Could not copy the image."),
+            );
+          }}
+        >
+          <Copy size={13} aria-hidden="true" /> Copy image
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="whisk-fmt-button"
+          data-primary
+          data-small
+          disabled={!image}
+          onClick={() => {
+            if (!image) return;
+            saveImage(image, path);
+            setStatus(
+              `Upload the ${noun} to your LinkedIn post. Clipboards only hold still images.`,
+            );
+          }}
+        >
+          <Download size={13} aria-hidden="true" /> Save {noun}
+        </button>
+      )}
+      {onTakeOff && (
+        <button type="button" className="whisk-fmt-button" data-small onClick={onTakeOff}>
+          Take off this post
+        </button>
+      )}
+      <span className="whisk-images-status" role="status">
+        {status}
+      </span>
+    </div>
+  );
+}
+
 export function PublishImages({
   series,
   episode,
   folder,
   imageCache,
+  choices,
+  shown,
+  notice,
+  onAdd,
+  onChoose,
+  onTakeOff,
   onUpload,
   onRemove,
 }: {
@@ -859,131 +930,225 @@ export function PublishImages({
   /** Whether the post's project is saved to a folder, which images need. */
   folder: boolean;
   imageCache: ImageCache | null;
+  /** The images this post can show. */
+  choices: readonly PostImageChoice[];
+  /** The path of the image the post shows, if any. */
+  shown: string | undefined;
+  /** Why an image pasted elsewhere in Publish could not be added. */
+  notice: string | null;
+  onAdd: (file: Blob) => Promise<void>;
+  /** Shows a path, or no image with an empty one. */
+  onChoose: (path: string) => void;
+  onTakeOff: (path: string) => void;
   onUpload: (file: File) => Promise<void>;
   onRemove: () => void;
 }) {
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  if (!series || episode === undefined)
-    return (
-      <div className="whisk-images">
-        <h4>Series images</h4>
-        <p className="whisk-panel-hint">
-          Images belong to a series, one per post. Apply a series format in Formats first.
-        </p>
-      </div>
-    );
-  if (!folder)
-    return (
-      <div className="whisk-images">
-        <h4>Series images · {series.name}</h4>
-        <p className="whisk-images-notice" role="note">
-          Save the project to a folder to add images. Images are kept as files beside the posts.
-        </p>
-      </div>
-    );
-  const upload = async (file: File | undefined) => {
-    if (!file) return;
+  const postInputRef = useRef<HTMLInputElement>(null);
+  const seriesInputRef = useRef<HTMLInputElement>(null);
+  const run = async (task: () => Promise<void>) => {
     setBusy(true);
     setError(null);
     try {
-      await onUpload(file);
+      await task();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The image could not be saved.");
     }
     setBusy(false);
   };
-  const last = Math.max(series.total, episode, ...Object.keys(series.images).map(Number));
+  const add = (file: Blob | null | undefined) => {
+    if (!file) return setError("Use a GIF, PNG, JPEG, WebP or MP4 file.");
+    void run(() => onAdd(file));
+  };
+  const upload = (file: File | undefined) => {
+    if (file) void run(() => onUpload(file));
+  };
+  const shownChoice = choices.find((choice) => choice.path === shown);
+  const message = error ?? notice;
+  const hasSeries = series !== undefined && episode !== undefined;
+  const last = hasSeries
+    ? Math.max(series.total, episode, ...Object.keys(series.images).map(Number))
+    : 0;
   const episodes = Array.from(
     { length: Math.min(last, LINKEDIN_MAX_EPISODE) },
     (_, index) => index + 1,
   );
   return (
     <div className="whisk-images">
-      <h4>Series images · {series.name}</h4>
-      <button
-        type="button"
-        className="whisk-images-drop"
-        data-over={over || undefined}
-        disabled={busy}
-        onClick={() => inputRef.current?.click()}
-        onDragOver={(event) => {
-          event.preventDefault();
-          setOver(true);
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={(event) => {
-          event.preventDefault();
-          setOver(false);
-          void upload(event.dataTransfer.files[0]);
-        }}
-      >
-        <Upload size={16} aria-hidden="true" />
-        {busy ? "Saving…" : `Drop a GIF, PNG or MP4 for post ${pad(episode)}`}
-        <small>4:5 · 1080×1350 fills the phone feed</small>
-      </button>
-      <input
-        ref={inputRef}
-        type="file"
-        hidden
-        aria-label="Choose an image"
-        accept="image/gif,image/png,image/jpeg,image/webp,video/mp4"
-        onChange={(event) => {
-          void upload(event.target.files?.[0]);
-          event.target.value = "";
-        }}
-      />
-      {error && (
+      <h4>This post</h4>
+      {!folder ? (
+        <p className="whisk-images-notice" role="note">
+          Save the project to a folder to add images. Images are kept as files beside the posts.
+        </p>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="whisk-images-drop"
+            data-over={over || undefined}
+            disabled={busy}
+            onClick={() => postInputRef.current?.click()}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setOver(true);
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setOver(false);
+              add(postImageFileIn(event.dataTransfer));
+            }}
+          >
+            <Upload size={16} aria-hidden="true" />
+            {busy ? "Saving…" : "Drop or choose an image for this post"}
+            <small>Or paste one anywhere in Publish · PNG, JPEG, GIF or MP4</small>
+          </button>
+          <input
+            ref={postInputRef}
+            type="file"
+            hidden
+            aria-label="Choose an image for this post"
+            accept={IMAGE_ACCEPT}
+            onChange={(event) => {
+              add(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
+          <div className="whisk-fmt-row">
+            <button
+              type="button"
+              className="whisk-fmt-button"
+              data-small
+              disabled={busy}
+              onClick={() => void run(async () => onAdd(await clipboardImage()))}
+            >
+              <ClipboardPaste size={13} aria-hidden="true" /> Paste image
+            </button>
+          </div>
+        </>
+      )}
+      {message && (
         <p className="whisk-images-error" role="alert">
-          {error}
+          {message}
         </p>
       )}
-      <div className="whisk-images-thumbs">
-        {episodes.map((item) => (
-          <EpisodeThumb
-            key={item}
-            episode={item}
-            path={series.images[String(item)]}
-            current={item === episode}
-            imageCache={imageCache}
-          />
-        ))}
-      </div>
-      {series.images[String(episode)] && (
-        <div className="whisk-fmt-row whisk-fmt-end">
-          <button type="button" className="whisk-fmt-button" data-small onClick={onRemove}>
-            Take the image off post {pad(episode)}
-          </button>
-        </div>
+      {choices.length > 0 && (
+        <>
+          <h4>Shown in the post</h4>
+          <div className="whisk-images-thumbs" role="radiogroup" aria-label="Shown in the post">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!shownChoice}
+              className="whisk-images-pick"
+              onClick={() => onChoose("")}
+            >
+              <Thumb label="No image" image={null} current={!shownChoice} />
+            </button>
+            {choices.map((choice, index) => {
+              const label =
+                choice.source === "series"
+                  ? `Series · ${pad(episode ?? 0)}`
+                  : `Image ${index + (choices[0]?.source === "series" ? 0 : 1)}`;
+              return (
+                <button
+                  key={choice.path}
+                  type="button"
+                  role="radio"
+                  aria-checked={choice.path === shown}
+                  aria-label={label}
+                  className="whisk-images-pick"
+                  onClick={() => onChoose(choice.path)}
+                >
+                  <PathThumb
+                    label={label}
+                    path={choice.path}
+                    current={choice.path === shown}
+                    imageCache={imageCache}
+                  />
+                </button>
+              );
+            })}
+          </div>
+          {shownChoice && (
+            <ShownImageActions
+              key={shownChoice.path}
+              path={shownChoice.path}
+              imageCache={imageCache}
+              onTakeOff={
+                shownChoice.source === "post" ? () => onTakeOff(shownChoice.path) : undefined
+              }
+            />
+          )}
+        </>
       )}
-      <h4>Frame template</h4>
-      <p className="whisk-panel-hint">
-        Logo, counter, today's number. The first frame has to work as a still.
-      </p>
+      {!hasSeries ? (
+        <>
+          <h4>Series images</h4>
+          <p className="whisk-panel-hint">
+            A series keeps one image per post. Apply a series format in Formats to use one.
+          </p>
+        </>
+      ) : (
+        <>
+          <h4>Series images · {series.name}</h4>
+          {folder && (
+            <>
+              <button
+                type="button"
+                className="whisk-images-drop"
+                disabled={busy}
+                onClick={() => seriesInputRef.current?.click()}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  upload(event.dataTransfer.files[0]);
+                }}
+              >
+                <Upload size={16} aria-hidden="true" />
+                {busy ? "Saving…" : `Drop a GIF, PNG or MP4 for post ${pad(episode)}`}
+                <small>4:5 · 1080×1350 fills the phone feed</small>
+              </button>
+              <input
+                ref={seriesInputRef}
+                type="file"
+                hidden
+                aria-label="Choose a series image"
+                accept={IMAGE_ACCEPT}
+                onChange={(event) => {
+                  upload(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
+            </>
+          )}
+          <div className="whisk-images-thumbs">
+            {episodes.map((item) => (
+              <PathThumb
+                key={item}
+                label={`${series.images[String(item)] ? "" : item === episode ? "+ " : ""}post ${pad(item)}`}
+                path={series.images[String(item)]}
+                current={item === episode}
+                imageCache={imageCache}
+              />
+            ))}
+          </div>
+          {series.images[String(episode)] && (
+            <div className="whisk-fmt-row whisk-fmt-end">
+              <button type="button" className="whisk-fmt-button" data-small onClick={onRemove}>
+                Take the image off post {pad(episode)}
+              </button>
+            </div>
+          )}
+          <h4>Frame template</h4>
+          <p className="whisk-panel-hint">
+            Logo, counter, today's number. The first frame has to work as a still.
+          </p>
+        </>
+      )}
     </div>
-  );
-}
-
-function EpisodeThumb({
-  episode,
-  path,
-  current,
-  imageCache,
-}: {
-  episode: number;
-  path: string | undefined;
-  current: boolean;
-  imageCache: ImageCache | null;
-}) {
-  const image = useCachedImage(imageCache, path);
-  return (
-    <Thumb
-      label={`${path ? "" : current ? "+ " : ""}post ${pad(episode)}`}
-      image={image}
-      current={current}
-    />
   );
 }
 
@@ -1096,6 +1261,7 @@ export function PublishStyle({
       </section>
       <section
         aria-label="LinkedIn profile"
+        data-whisk-own-paste
         onPaste={(event) => {
           const picture = pictureIn(event.clipboardData);
           if (!picture) return;

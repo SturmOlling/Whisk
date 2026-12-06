@@ -135,12 +135,21 @@ reachable (keep their existing buttons after the six tabs, or in an overflow).
     markers `▶ ▸ ◆ ◇ → ↳ ✦ ★ ✓ ✗ ① ▲ ▼ ⟶`; letters = the existing Unicode
     letter styles (bold, italic, …) applied to the selection. Keep the useful
     emoji from the old palette as a group too.
-- **Images:** series images (drop GIF/PNG/MP4; hint "4:5 · 1080×1350 fills the
-  phone feed"), thumbnails per episode; the selected one shows in the post's image
-  slot.
+- **Images:** **This post** first: drop, choose or paste images and clips for this
+  post (⌘V anywhere in Publish adds the image instead of pasting it into the text;
+  the profile picture keeps its own paste). Saved as
+  `publish/posts/<post-title>-<id>.<ext>`, listed in the post's `images`. **Shown in
+  the post** picks one: No image, the series image for the episode, or one of the
+  post's own; a new image is shown at once. The shown image has **Copy image** (PNG
+  on the clipboard, ready to paste into LinkedIn) or, for GIFs and clips, **Save**,
+  since clipboards hold only still images. Taking an image off the post leaves its
+  file in the folder. Then series images (drop GIF/PNG/MP4; hint "4:5 · 1080×1350
+  fills the phone feed"), thumbnails per episode. The preview shows one image at its
+  own shape, clamped between 4:5 and 1.91:1 as LinkedIn crops it.
 - **Style:** one free text, the house style, read by the author and by the Editor.
   Saved in the kit.
-- **Ship:** checks list (✓/⚠), then **Copy post**, **Copy first comment**, then
+- **Ship:** checks list (✓/⚠), then **Copy post**, **Copy image** (when the post
+  shows one), **Copy first comment**, then
   "Post + first comment to LinkedIn" disabled with "Connect LinkedIn first"
   (phase 4, not now).
   - Checks: hook lines above the fold on phone and laptop; character count / 3,000;

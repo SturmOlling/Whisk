@@ -22,6 +22,9 @@ const FieldText = Schema.String.check(Schema.isMaxLength(LINKEDIN_FIELD_LENGTH))
 const SlotId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 export const LINKEDIN_SLOT_LIMIT = 30;
 export const LINKEDIN_MAX_EPISODE = 999;
+/** Candidate images a post keeps; LinkedIn itself takes up to 20 in one post. */
+export const LINKEDIN_POST_IMAGE_LIMIT = 20;
+const ImagePath = Schema.String.check(Schema.isMaxLength(512));
 
 /**
  * One part of a post: the body (the draft), lines before or after it, the image, or the first
@@ -76,6 +79,13 @@ export const LinkedInPost = Schema.Struct({
   face: Schema.optional(Schema.String.check(Schema.isMaxLength(40))),
   // Text a slot keeps for this post instead of its template: edited (detached) slots and the hook.
   slotText: Schema.optional(Schema.Record(Schema.String, FieldText)),
+  // Images and clips added to this post: project-relative paths of readable files.
+  images: Schema.optional(
+    Schema.Array(ImagePath).check(Schema.isMaxLength(LINKEDIN_POST_IMAGE_LIMIT)),
+  ),
+  // The image the post shows: one of `images` or its series image. Empty shows none; absent
+  // shows the series image for the episode, as posts did before they had their own.
+  shownImage: Schema.optional(ImagePath),
 });
 
 export type LinkedInPostSettings = typeof LinkedInPost.Type;

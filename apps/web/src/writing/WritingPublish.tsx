@@ -34,6 +34,7 @@ import {
 } from "./writing.linkedin";
 import type { WritingPublishDestination } from "./writing.logic";
 import type { ResolvedLinkedInPost, ResolvedSlot } from "./writing.publish";
+import { canCopyImage, copyImage, imageNoun, saveImage } from "./writing.images";
 
 export type LinkedInDevice = "phone" | "laptop" | "pure";
 export interface LinkedInProfile {
@@ -454,7 +455,7 @@ export function LinkedInSlotLines({
   );
 }
 
-/** The post's 4:5 image: the series image for this episode, or a placeholder until there is one. */
+/** The image the post shows, at LinkedIn's shape for it, or a 4:5 placeholder for the slot. */
 export function LinkedInImageSlot({
   image,
   loaded,
@@ -462,16 +463,38 @@ export function LinkedInImageSlot({
   image: NonNullable<ResolvedLinkedInPost["image"]>;
   loaded: LinkedInImage | null;
 }) {
+  const [ratio, setRatio] = useState<{ url: string; value: number } | null>(null);
+  // LinkedIn shows one image at its own shape, cropped no taller than 4:5 or wider than 1.91:1.
+  const measure = (url: string, width: number, height: number) => {
+    if (width && height) setRatio({ url, value: Math.min(1.91, Math.max(0.8, width / height)) });
+  };
+  const aspectRatio = loaded && ratio?.url === loaded.url ? ratio.value : undefined;
   return (
     <figure
       className="whisk-li-media"
       aria-label={loaded ? "Post image" : "Image slot"}
       data-empty={!loaded || undefined}
+      style={aspectRatio ? { aspectRatio: String(aspectRatio) } : undefined}
     >
       {loaded?.mimeType.startsWith("video/") ? (
-        <video src={loaded.url} muted loop autoPlay playsInline />
+        <video
+          src={loaded.url}
+          muted
+          loop
+          autoPlay
+          playsInline
+          onLoadedMetadata={(event) =>
+            measure(loaded.url, event.currentTarget.videoWidth, event.currentTarget.videoHeight)
+          }
+        />
       ) : loaded ? (
-        <img src={loaded.url} alt={image.caption || "Post image"} />
+        <img
+          src={loaded.url}
+          alt={image.caption || "Post image"}
+          onLoad={(event) =>
+            measure(loaded.url, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)
+          }
+        />
       ) : (
         <figcaption>
           <Image size={22} aria-hidden="true" />
@@ -1029,6 +1052,7 @@ export function shipChecks(
 export function PublishShip({
   post,
   comment,
+  image,
   hook,
   commentMax,
   protect,
@@ -1038,6 +1062,8 @@ export function PublishShip({
 }: {
   post: string;
   comment: string;
+  /** The image the post shows, once loaded, and its path in the project folder. */
+  image: { readonly image: LinkedInImage; readonly path: string } | null;
   /** The hook slot's text, or null when the post has no hook slot. */
   hook: string | null;
   commentMax: number | undefined;
@@ -1091,6 +1117,33 @@ export function PublishShip({
         >
           Copy post
         </button>
+        {image &&
+          (canCopyImage(image.image.mimeType) ? (
+            <button
+              type="button"
+              className="whisk-publish-button"
+              onClick={() => {
+                copyImage(image.image).then(
+                  () => setStatus("Image copied"),
+                  (cause: unknown) =>
+                    setStatus(cause instanceof Error ? cause.message : "Could not copy the image."),
+                );
+              }}
+            >
+              Copy image
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="whisk-publish-button"
+              onClick={() => {
+                saveImage(image.image, image.path);
+                setStatus(`Upload the ${imageNoun(image.image.mimeType)} to the post`);
+              }}
+            >
+              Save {imageNoun(image.image.mimeType)}
+            </button>
+          ))}
         <button
           type="button"
           className="whisk-publish-button"
