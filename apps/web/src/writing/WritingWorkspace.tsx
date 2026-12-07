@@ -83,7 +83,7 @@ import { WritingFindBar } from "./WritingFindBar";
 import { WritingRevisionHistory } from "./WritingRevisionHistory";
 import { WritingConversationPanel } from "./WritingConversationPanel";
 import { WritingPurposeFlow, WritingStartDialog } from "./WritingStart";
-import { blankDocument } from "./writing.start";
+import { blankDocument, commitPurposeSeries } from "./writing.start";
 import {
   applyWritingConversationActions,
   resolvePublishReplaceTarget,
@@ -1059,7 +1059,7 @@ export function WritingWorkspace({
     setPurposeFor(null);
     if (!id) return;
     store.update((state) => ({
-      ...state,
+      ...commitPurposeSeries(state, id),
       activeDocumentId: id,
       view: "sparse",
       ...(finished
@@ -2886,6 +2886,8 @@ export function WritingWorkspace({
         <WritingPurposeFlow
           key={purposeDocument.id}
           document={purposeDocument}
+          workspace={workspace}
+          formats={kit.formats}
           store={store}
           assistant={assistant}
           profile={profile}

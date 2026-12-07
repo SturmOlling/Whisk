@@ -11,13 +11,19 @@ import {
   writingPublishDestination,
 } from "./writing.logic";
 import { DEFAULT_LINKEDIN_POST } from "./writing.linkedin";
+import { SERIES_POST_FORMAT } from "./writing.publish";
 import {
+  applySeriesToPurposeDocument,
+  availablePurposeSeries,
   blankDocument,
   briefOutline,
+  commitPurposeSeries,
+  nextPurposeStep,
   relativeTime,
   resumableDocuments,
   resumeStatus,
   resumeWhere,
+  seriesPurposeDefaults,
   whereYouStopped,
   withoutLead,
 } from "./writing.start";
@@ -275,4 +281,106 @@ it("round-trips purpose and showStart through storage schemas and feeds brief in
   const outlinePrompt = writingAssistantPrompt(doc, "outline");
   expect(outlinePrompt).toContain('before "see more"');
   expect(outlinePrompt).toContain("First comment");
+});
+
+it("pre-fills Write with purpose from a chosen series and commits project + episode on finish", () => {
+  const standalone = newStandaloneProject();
+  const seriesProject = { id: "proj-series", name: "Bliv forfremmet", folder: null };
+  const otherProject = { id: "proj-other", name: "Other", folder: null };
+  const series = {
+    id: "ser-1",
+    projectId: seriesProject.id,
+    name: "Bliv forfremmet",
+    formatId: SERIES_POST_FORMAT.id,
+    total: 10,
+    current: 3,
+    images: {},
+  };
+  const episode3 = {
+    ...newWritingDocument(seriesProject.id),
+    id: "ep-3",
+    title: "Day 3",
+    text: "Published day 3.",
+    design: {
+      ...newWritingDocument(seriesProject.id).design,
+      audience: "non-tech middle managers",
+      destination: "LinkedIn post",
+      instructions: "Plain Danish, no Unicode fonts.",
+    },
+    purpose: {
+      outcome: "they play the game",
+      familiarity: "stranger" as const,
+      attention: "glance" as const,
+    },
+    publishDestination: "linkedin" as const,
+    linkedInPost: {
+      ...DEFAULT_LINKEDIN_POST,
+      active: true,
+      formatId: SERIES_POST_FORMAT.id,
+      seriesId: series.id,
+      episode: 3,
+      slots: SERIES_POST_FORMAT.slots,
+      slotText: { hook: "Old hook" },
+      firstComment: "Custom day 3 comment",
+    },
+  };
+  const blank = newWritingDocument(standalone.id);
+  const filedElsewhere = { ...newWritingDocument(otherProject.id), fileName: "Note.md" };
+  const workspace = {
+    ...newWritingWorkspace(),
+    projects: [standalone, seriesProject, otherProject],
+    documents: [blank, episode3, filedElsewhere],
+    series: [series],
+    activeDocumentId: blank.id,
+  };
+
+  expect(availablePurposeSeries(workspace, blank).map((item) => item.id)).toEqual([series.id]);
+  expect(availablePurposeSeries(workspace, filedElsewhere)).toEqual([]);
+
+  // Falls back to episode slots even when the format isn't loaded in the kit yet.
+  const defaults = seriesPurposeDefaults(series, workspace.documents, undefined, blank);
+  expect(defaults).toMatchObject({
+    episode: 4,
+    audience: "non-tech middle managers",
+    instructions: "Plain Danish, no Unicode fonts.",
+    outcome: "they play the game",
+    familiarity: "stranger",
+    attention: "glance",
+    prefilled: ["reader", "place", "outcome"],
+  });
+  expect(defaults.slots.length).toBe(SERIES_POST_FORMAT.slots.length);
+
+  // Applying keeps projectId on standalone while setting contextProjectId for agent context.
+  const prepared = applySeriesToPurposeDocument(
+    { ...blank, context: "Share a real IC dilemma" },
+    series,
+    defaults,
+  );
+  expect(prepared.projectId).toBe(standalone.id);
+  expect(prepared.contextProjectId).toBe(seriesProject.id);
+  expect(prepared.context).toBe("Share a real IC dilemma");
+  expect(prepared.publishDestination).toBe("linkedin");
+  expect(prepared.linkedInPost?.seriesId).toBe(series.id);
+  expect(prepared.linkedInPost?.episode).toBe(4);
+  expect(prepared.linkedInPost?.slotText).toEqual({});
+  expect(prepared.linkedInPost?.firstComment).toBeUndefined();
+
+  // Smart step skipping jumps straight to Sharpen when Reader, Place, and Outcome are filled.
+  expect(nextPurposeStep(1, true, { reader: true, place: true, outcome: true })).toBe(5);
+  expect(nextPurposeStep(1, true, { reader: true, place: true, outcome: false })).toBe(4);
+  expect(nextPurposeStep(1, true, { reader: false, place: true, outcome: true })).toBe(2);
+  expect(nextPurposeStep(1, false, { reader: true, place: true, outcome: true })).toBe(2);
+
+  // Finishing commits the standalone draft into the series project and advances series.current.
+  const committed = commitPurposeSeries(
+    {
+      ...workspace,
+      documents: workspace.documents.map((item) => (item.id === blank.id ? prepared : item)),
+    },
+    blank.id,
+  );
+  const moved = committed.documents.find((item) => item.id === blank.id)!;
+  expect(moved.projectId).toBe(seriesProject.id);
+  expect(moved.contextProjectId).toBeUndefined();
+  expect(committed.series?.[0]?.current).toBe(4);
 });

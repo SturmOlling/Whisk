@@ -23,6 +23,7 @@ import type { WritingFolderActions } from "./useWritingFiles";
 import { prepareWritingTurn } from "./writing.conversation";
 import { createPublishKitStore } from "./writing.kit";
 import { DEFAULT_LINKEDIN_POST } from "./writing.linkedin";
+import { SERIES_POST_FORMAT } from "./writing.publish";
 import "../index.css";
 
 function folderActions(
@@ -2120,4 +2121,114 @@ it("writes a LinkedIn brief with purpose and lands in Letters with its outline a
   await expect.element(screen.getByRole("textbox", { name: "So that…" })).toHaveValue("they reply");
   await screen.getByRole("button", { name: /Open Publish/u }).click();
   expect(store.getSnapshot().workspace.view).toBe("designed");
+});
+
+it("picks a series in Write with purpose, pre-fills the brief, skips to Sharpen, and files the episode", async () => {
+  await page.viewport(1440, 900);
+  const { store, assistant } = setup();
+  const seriesProject = { id: "proj-series", name: "Bliv forfremmet", folder: null };
+  const series = {
+    id: "ser-bliv",
+    projectId: seriesProject.id,
+    name: "Bliv forfremmet",
+    formatId: SERIES_POST_FORMAT.id,
+    total: 10,
+    current: 3,
+    images: {},
+  };
+  store.update((state) => ({
+    ...state,
+    projects: [...state.projects, seriesProject],
+    series: [series],
+    documents: [
+      ...state.documents,
+      {
+        ...state.documents[0]!,
+        id: "ep-3",
+        projectId: seriesProject.id,
+        title: "Day 3",
+        text: "Earlier episode.",
+        design: {
+          ...state.documents[0]!.design,
+          audience: "non-tech middle managers",
+          destination: "LinkedIn post",
+        },
+        purpose: {
+          outcome: "they play the game",
+          familiarity: "stranger",
+          attention: "glance",
+        },
+        publishDestination: "linkedin",
+        linkedInPost: {
+          ...DEFAULT_LINKEDIN_POST,
+          active: true,
+          formatId: SERIES_POST_FORMAT.id,
+          seriesId: series.id,
+          episode: 3,
+          slots: SERIES_POST_FORMAT.slots,
+          slotText: { hook: "Old hook" },
+        },
+      },
+    ],
+  }));
+
+  await using screen = await render(
+    <WritingWorkspace store={store} assistant={assistant} start={{ pending: true, done() {} }} />,
+  );
+  await page
+    .getByRole("dialog", { name: "What are you writing today?" })
+    .getByRole("button", { name: /Write with purpose/u })
+    .click();
+  const flow = page.getByRole("dialog", { name: "Write with purpose" });
+  const picker = flow.getByRole("group", { name: "Part of a series" });
+  await expect.element(picker).toBeVisible();
+  await picker.getByRole("button", { name: /Bliv forfremmet/u }).click();
+
+  await expect
+    .element(flow.getByLabelText("Your brief"))
+    .toHaveTextContent(
+      "I am trying to … for non-tech middle managers on LinkedIn so that they play the game.",
+    );
+  // Still on the standalone project until finished so browsing never saves an empty file.
+  const activeBefore = store
+    .getSnapshot()
+    .workspace.documents.find(
+      (item) => item.id === store.getSnapshot().workspace.activeDocumentId,
+    )!;
+  expect(activeBefore.projectId).not.toBe(seriesProject.id);
+  expect(activeBefore.contextProjectId).toBe(seriesProject.id);
+
+  await flow
+    .getByRole("textbox", { name: "I am trying to…" })
+    .fill("capture an awkward AI dilemma");
+  // Switching back to Standalone keeps the typed Aim and clears the pre-filled series fields.
+  await picker.getByRole("button", { name: "Standalone" }).click();
+  await expect
+    .element(flow.getByRole("textbox", { name: "I am trying to…" }))
+    .toHaveValue("capture an awkward AI dilemma");
+  await expect
+    .element(flow.getByLabelText("Your brief"))
+    .toHaveTextContent("I am trying to capture an awkward AI dilemma for … on … so that ….");
+
+  // Re-selecting the series restores the pre-filled brief and jumps straight to Sharpen.
+  await picker.getByRole("button", { name: /Bliv forfremmet/u }).click();
+  await flow.getByRole("button", { name: "Continue to Sharpen" }).click();
+  await expect
+    .element(flow.getByRole("heading", { name: "A few questions before you start" }))
+    .toBeVisible();
+  await flow.getByRole("button", { name: "Continue" }).click();
+  await flow.getByRole("button", { name: "Start writing" }).click();
+  await expect.element(flow).not.toBeInTheDocument();
+
+  const finished = store.getSnapshot().workspace;
+  const created = finished.documents.find((item) => item.id === finished.activeDocumentId)!;
+  expect(created.projectId).toBe(seriesProject.id);
+  expect(created.contextProjectId).toBeUndefined();
+  expect(created.linkedInPost?.seriesId).toBe(series.id);
+  expect(created.linkedInPost?.episode).toBe(4);
+  expect(created.linkedInPost?.slotText).toEqual({});
+  expect(finished.series?.find((item) => item.id === series.id)?.current).toBe(4);
+  await expect
+    .element(screen.getByRole("textbox", { name: "So that…" }))
+    .toHaveValue("they play the game");
 });

@@ -9,16 +9,22 @@ import {
   writingPublishDestination,
   type WritingDocument,
   type WritingMessagePurpose,
+  type WritingSeries,
   type WritingStore,
   type WritingWorkspaceState,
 } from "./writing.logic";
 import { DEFAULT_LINKEDIN_POST } from "./writing.linkedin";
+import type { LinkedInFormat } from "./writing.publish";
 import {
+  applySeriesToPurposeDocument,
+  availablePurposeSeries,
   briefOutline,
+  nextPurposeStep,
   relativeTime,
   resumableDocuments,
   resumeStatus,
   resumeWhere,
+  seriesPurposeDefaults,
   whereYouStopped,
   withoutLead,
 } from "./writing.start";
@@ -247,12 +253,46 @@ const ATTENTION = [
 const sectionsFrom = (passages: readonly { heading: string; body: string }[]): Section[] =>
   passages.map((passage) => ({ id: randomUUID(), ...passage, keep: true }));
 
+type PurposeSeriesSnapshot = {
+  readonly hasContextProjectId: boolean;
+  readonly contextProjectId: WritingDocument["contextProjectId"];
+  readonly publishDestination: WritingDocument["publishDestination"];
+  readonly design: WritingDocument["design"];
+  readonly purpose: WritingDocument["purpose"];
+  readonly linkedInPost: WritingDocument["linkedInPost"];
+};
+
+function restoreSeriesSnapshot(
+  current: WritingDocument,
+  snapshot: PurposeSeriesSnapshot,
+): WritingDocument {
+  const {
+    contextProjectId: _contextProjectId,
+    publishDestination: _publishDestination,
+    purpose: _purpose,
+    linkedInPost: _linkedInPost,
+    ...rest
+  } = current;
+  return {
+    ...rest,
+    design: snapshot.design,
+    ...(snapshot.hasContextProjectId ? { contextProjectId: snapshot.contextProjectId } : {}),
+    ...(snapshot.publishDestination !== undefined
+      ? { publishDestination: snapshot.publishDestination }
+      : {}),
+    ...(snapshot.purpose !== undefined ? { purpose: snapshot.purpose } : {}),
+    ...(snapshot.linkedInPost !== undefined ? { linkedInPost: snapshot.linkedInPost } : {}),
+  };
+}
+
 /**
  * Write with purpose: the brief is a sentence that fills in as the author answers, and the page
  * beside it takes the destination's shape. Every answer is stored on the document as it is typed.
  */
 export function WritingPurposeFlow({
   document,
+  workspace,
+  formats,
   store,
   assistant,
   profile,
@@ -262,6 +302,8 @@ export function WritingPurposeFlow({
   onStart,
 }: {
   document: WritingDocument;
+  workspace: WritingWorkspaceState;
+  formats: readonly LinkedInFormat[];
   store: WritingStore;
   assistant: WritingAssistant;
   profile: { name: string; headline: string };
@@ -274,8 +316,21 @@ export function WritingPurposeFlow({
   const [unsure, setUnsure] = useState(false);
   const [outlineRequestedAt, setOutlineRequestedAt] = useState<string | null>(null);
   const [shape, setShape] = useState<{ key: string; items: Section[] } | null>(null);
+  const beforeSeriesRef = useRef<PurposeSeriesSnapshot | null>(null);
   const update = (change: (current: WritingDocument) => WritingDocument) =>
     store.updateDocument(document.id, change);
+  const seriesChoices = availablePurposeSeries(workspace, document);
+  const selectedSeries = seriesChoices.find((item) => item.id === document.linkedInPost?.seriesId);
+  const selectedEpisode =
+    document.linkedInPost?.episode ??
+    (selectedSeries
+      ? seriesPurposeDefaults(
+          selectedSeries,
+          workspace.documents,
+          formats.find((format) => format.id === selectedSeries.formatId),
+          document,
+        ).episode
+      : undefined);
   const setPurpose = (values: Partial<WritingMessagePurpose>) =>
     update((current) => {
       const existing = writingPublishDestination(current);
@@ -295,11 +350,61 @@ export function WritingPurposeFlow({
         design: { ...current.design, audience },
       };
     });
+  const pickSeries = (series: WritingSeries | null) => {
+    setUnsure(false);
+    if (!series) {
+      const snapshot = beforeSeriesRef.current;
+      beforeSeriesRef.current = null;
+      update((current) => {
+        if (snapshot) return restoreSeriesSnapshot(current, snapshot);
+        const { contextProjectId: _context, ...rest } = current;
+        if (!current.linkedInPost) return rest;
+        const {
+          seriesId: _seriesId,
+          episode: _episode,
+          formatId: _formatId,
+          slots: _slots,
+          ...linkedInRest
+        } = current.linkedInPost;
+        return { ...rest, linkedInPost: linkedInRest };
+      });
+      return;
+    }
+    const format = formats.find((item) => item.id === series.formatId);
+    update((current) => {
+      if (!beforeSeriesRef.current && !current.linkedInPost?.seriesId) {
+        beforeSeriesRef.current = {
+          hasContextProjectId: "contextProjectId" in current,
+          contextProjectId: current.contextProjectId,
+          publishDestination: current.publishDestination,
+          design: current.design,
+          purpose: current.purpose,
+          linkedInPost: current.linkedInPost,
+        };
+      }
+      const base = beforeSeriesRef.current
+        ? restoreSeriesSnapshot(current, beforeSeriesRef.current)
+        : current;
+      const defaults = seriesPurposeDefaults(series, workspace.documents, format, current);
+      return applySeriesToPurposeDocument(base, series, defaults);
+    });
+  };
+  const handleBack = () => {
+    const snapshot = beforeSeriesRef.current;
+    if (snapshot && !document.context.trim() && !document.title.trim() && !document.text.trim()) {
+      beforeSeriesRef.current = null;
+      update((current) => restoreSeriesSnapshot(current, snapshot));
+    }
+    onBack();
+  };
   const latest = () =>
     store.getSnapshot().workspace.documents.find((item) => item.id === document.id) ?? document;
   const destination = writingPublishDestination(document);
   const place = unsure ? "unsure" : destination;
-  const linkedIn = step >= 3 && place === "linkedin";
+  const hasSeries = Boolean(selectedSeries);
+  const showReader = step >= 2 || hasSeries;
+  const linkedIn = (step >= 3 || hasSeries) && place === "linkedin";
+  const showOutcome = step >= 4 || hasSeries;
   const aim = withoutLead(document.context, "trying").trim();
   const reader = document.design.audience.trim();
   const readerShort = reader.split(/\s+and\s+|,\s*/u)[0] ?? "";
@@ -312,6 +417,18 @@ export function WritingPurposeFlow({
         : place === "unsure"
           ? "somewhere I’ll decide later"
           : "";
+  const nextStep = nextPurposeStep(step, hasSeries, {
+    reader: Boolean(reader),
+    place: place === "linkedin",
+    outcome: Boolean(outcome),
+  });
+  const prefilledLabel = [
+    reader ? "reader" : null,
+    place === "linkedin" ? "LinkedIn" : null,
+    outcome ? "outcome" : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
   const questions = document.assistance?.questions ?? [];
   const answers = questions
     .map((question) => document.answers[question]?.trim() ?? "")
@@ -360,15 +477,36 @@ export function WritingPurposeFlow({
   const choosePlace = (choice: "linkedin" | "page" | "unsure") => {
     setUnsure(choice === "unsure");
     update((current) => {
+      const stripSeries = (post: NonNullable<WritingDocument["linkedInPost"]>) => {
+        const {
+          seriesId: _seriesId,
+          episode: _episode,
+          formatId: _formatId,
+          slots: _slots,
+          ...rest
+        } = post;
+        return { ...rest, active: false };
+      };
       const linkedInPost =
         choice === "linkedin"
           ? { linkedInPost: { ...(current.linkedInPost ?? DEFAULT_LINKEDIN_POST), active: true } }
           : current.linkedInPost
-            ? { linkedInPost: { ...current.linkedInPost, active: false } }
+            ? { linkedInPost: stripSeries(current.linkedInPost) }
             : {};
-      const { publishDestination: _previous, ...rest } = current;
+      const {
+        publishDestination: _previous,
+        contextProjectId: existingContextProjectId,
+        ...rest
+      } = current;
+      const keepContextProject =
+        choice === "linkedin" ||
+        !current.linkedInPost?.seriesId ||
+        existingContextProjectId === undefined;
       return {
         ...rest,
+        ...(keepContextProject && existingContextProjectId !== undefined
+          ? { contextProjectId: existingContextProjectId }
+          : {}),
         ...linkedInPost,
         ...(choice === "unsure" ? {} : { publishDestination: choice }),
         purpose: { outcome: "", ...current.purpose },
@@ -382,7 +520,7 @@ export function WritingPurposeFlow({
   const onEnter = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    go(step + 1);
+    go(nextStep);
   };
   const chips = (values: readonly string[], apply: (value: string) => void) => (
     <div className="whisk-purpose-chips">
@@ -408,9 +546,9 @@ export function WritingPurposeFlow({
       <button
         type="button"
         className="whisk-primary"
-        onClick={() => (last ? start() : go(step + 1))}
+        onClick={() => (last ? start() : go(nextStep))}
       >
-        {last ? "Start writing" : "Continue"}
+        {last ? "Start writing" : step === 1 && nextStep === 5 ? "Continue to Sharpen" : "Continue"}
       </button>
     </div>
   );
@@ -449,6 +587,42 @@ export function WritingPurposeFlow({
           One sentence is plenty. It becomes the document’s message, so every suggestion starts from
           it.
         </p>
+        {seriesChoices.length > 0 && (
+          <div className="whisk-purpose-series" role="group" aria-label="Part of a series">
+            <span className="whisk-purpose-series-label">Part of a series?</span>
+            <div className="whisk-purpose-series-list">
+              <button type="button" aria-pressed={!selectedSeries} onClick={() => pickSeries(null)}>
+                Standalone
+              </button>
+              {seriesChoices.map((item) => {
+                const info = seriesPurposeDefaults(
+                  item,
+                  workspace.documents,
+                  formats.find((format) => format.id === item.formatId),
+                  document,
+                );
+                return (
+                  <button
+                    type="button"
+                    key={item.id}
+                    aria-pressed={selectedSeries?.id === item.id}
+                    onClick={() => pickSeries(item)}
+                  >
+                    <b>{item.name || "Untitled series"}</b>
+                    <small>#{info.episode}</small>
+                  </button>
+                );
+              })}
+            </div>
+            {selectedSeries && (
+              <p className="whisk-purpose-series-note">
+                Pre-filled from {selectedSeries.name || "this series"} (#{selectedEpisode} of{" "}
+                {selectedSeries.total}): {prefilledLabel}. Click any highlighted part above to
+                change.
+              </p>
+            )}
+          </div>
+        )}
         <label className="whisk-purpose-big">
           <span>I am trying to…</span>
           <textarea
@@ -743,7 +917,7 @@ export function WritingPurposeFlow({
     <Dialog.Root
       open
       onOpenChange={(open) => {
-        if (!open) onBack();
+        if (!open) handleBack();
       }}
     >
       <Dialog.Portal>
@@ -756,7 +930,7 @@ export function WritingPurposeFlow({
             <div className="whisk-purpose-drag" style={{ height: titlebarHeight }} />
           )}
           <div className="whisk-purpose-brief">
-            <button type="button" className="whisk-purpose-quiet" onClick={onBack}>
+            <button type="button" className="whisk-purpose-quiet" onClick={handleBack}>
               <ArrowLeft size={14} /> Start
             </button>
             <Dialog.Title className="whisk-sr-only">Write with purpose</Dialog.Title>
@@ -782,7 +956,7 @@ export function WritingPurposeFlow({
               aria-hidden="true"
             >
               <div className="whisk-purpose-notes">
-                {step >= 2 && readerShort && (
+                {showReader && readerShort && (
                   <span className="whisk-purpose-reader">
                     <span className="whisk-purpose-faces">
                       <i />
@@ -824,10 +998,15 @@ export function WritingPurposeFlow({
                 ) : (
                   <div className="whisk-purpose-title">{writingHeadline(document)}</div>
                 )}
-                {step >= 2 && readerShort && (
+                {((showReader && readerShort) || selectedSeries) && (
                   <div className="whisk-purpose-tags">
-                    <span>For {readerShort}</span>
-                    {step >= 3 && where && (
+                    {selectedSeries && (
+                      <span>
+                        {selectedSeries.name || "Series"} · #{selectedEpisode}
+                      </span>
+                    )}
+                    {showReader && readerShort && <span>For {readerShort}</span>}
+                    {(step >= 3 || hasSeries) && where && (
                       <span data-tone="blue">
                         {place === "linkedin"
                           ? "LinkedIn"
@@ -858,7 +1037,7 @@ export function WritingPurposeFlow({
                       <i />
                       <i />
                     </div>
-                    {step >= 4 && outcome && (
+                    {showOutcome && outcome && (
                       <p className="whisk-purpose-ends">
                         <b>Ends with:</b> {outcome}
                       </p>
@@ -881,7 +1060,7 @@ export function WritingPurposeFlow({
                       </div>
                     ))
                 )}
-                {linkedIn && step >= 4 && (
+                {linkedIn && showOutcome && (
                   <div className="whisk-purpose-comment">
                     <span />
                     <span>First comment · your link</span>

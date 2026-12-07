@@ -3,8 +3,12 @@ import {
   writingPublishDestination,
   type WritingAssistance,
   type WritingDocument,
+  type WritingMessagePurpose,
+  type WritingSeries,
   type WritingWorkspaceState,
 } from "./writing.logic";
+import { DEFAULT_LINKEDIN_POST, LINKEDIN_MAX_EPISODE, type LinkedInSlot } from "./writing.linkedin";
+import { normalizeSlots, type LinkedInFormat } from "./writing.publish";
 
 type Passage = WritingAssistance["outline"][number];
 
@@ -164,4 +168,194 @@ export function briefOutline(document: WritingDocument): Passage[] {
           },
         ];
   return passages.map((passage) => ({ ...passage, body: passage.body.slice(0, 2_000) }));
+}
+
+export interface SeriesPurposeDefaults {
+  readonly episode: number;
+  readonly audience: string;
+  readonly instructions: string;
+  readonly outcome: string;
+  readonly familiarity?: WritingMessagePurpose["familiarity"];
+  readonly attention?: WritingMessagePurpose["attention"];
+  readonly slots: readonly LinkedInSlot[];
+  readonly prefilled: readonly ("reader" | "place" | "outcome")[];
+}
+
+/**
+ * Series a Write with purpose draft can join: any series for an unfiled standalone draft, or
+ * only the current project's series once a document belongs to a project.
+ */
+export function availablePurposeSeries(
+  workspace: Pick<WritingWorkspaceState, "projects" | "series">,
+  document: Pick<WritingDocument, "projectId" | "fileName">,
+): readonly WritingSeries[] {
+  const all = workspace.series ?? [];
+  if (!all.length) return [];
+  const standalone =
+    document.fileName === null &&
+    workspace.projects.some(
+      (project) => project.id === document.projectId && Boolean(project.standalone),
+    );
+  return standalone ? all : all.filter((item) => item.projectId === document.projectId);
+}
+
+/**
+ * Reads the stable parts of a series from its format and recent episodes so Write with purpose
+ * can pre-fill Reader, Place, and Outcome while leaving Aim and the hook fresh.
+ */
+export function seriesPurposeDefaults(
+  series: WritingSeries,
+  documents: readonly WritingDocument[],
+  format: LinkedInFormat | undefined,
+  current?: Pick<WritingDocument, "id" | "linkedInPost"> | undefined,
+): SeriesPurposeDefaults {
+  const episodes = documents
+    .filter((item) => item.id !== current?.id && item.linkedInPost?.seriesId === series.id)
+    .toSorted(
+      (a, b) =>
+        (b.linkedInPost?.episode ?? 0) - (a.linkedInPost?.episode ?? 0) ||
+        b.updatedAt.localeCompare(a.updatedAt),
+    );
+  const highest = Math.max(
+    series.current,
+    ...episodes.map((item) => item.linkedInPost?.episode ?? 0),
+  );
+  const episode =
+    current?.linkedInPost?.seriesId === series.id && current.linkedInPost.episode !== undefined
+      ? current.linkedInPost.episode
+      : Math.min(LINKEDIN_MAX_EPISODE, highest + 1);
+  const audience =
+    episodes.find((item) => item.design.audience.trim())?.design.audience.trim() ?? "";
+  const instructions =
+    episodes.find((item) => item.design.instructions.trim())?.design.instructions.trim() ?? "";
+  const outcome =
+    episodes.find((item) => item.purpose?.outcome.trim())?.purpose?.outcome.trim() ?? "";
+  const familiarity = episodes.find((item) => item.purpose?.familiarity)?.purpose?.familiarity;
+  const attention = episodes.find((item) => item.purpose?.attention)?.purpose?.attention;
+  const slots = normalizeSlots(
+    format?.slots ??
+      episodes.find((item) => item.linkedInPost?.slots?.length)?.linkedInPost?.slots ??
+      [],
+  );
+  const prefilled: ("reader" | "place" | "outcome")[] = [
+    ...(audience ? (["reader"] as const) : []),
+    "place",
+    ...(outcome ? (["outcome"] as const) : []),
+  ];
+  return {
+    episode,
+    audience,
+    instructions,
+    outcome,
+    ...(familiarity ? { familiarity } : {}),
+    ...(attention ? { attention } : {}),
+    slots,
+    prefilled,
+  };
+}
+
+/**
+ * Applies a series and its carried-over brief defaults to a document inside Write with purpose.
+ * Keeps the document's projectId untouched until the flow finishes so browsing series never
+ * writes an empty draft into a project folder.
+ */
+export function applySeriesToPurposeDocument(
+  document: WritingDocument,
+  series: WritingSeries,
+  defaults: SeriesPurposeDefaults,
+): WritingDocument {
+  const existing = document.linkedInPost ?? DEFAULT_LINKEDIN_POST;
+  const { firstComment: _comment, face: _face, ...baseLinkedIn } = existing;
+  const sameProject = document.projectId === series.projectId;
+  const { contextProjectId: _contextProjectId, ...rest } = document;
+  return {
+    ...rest,
+    ...(sameProject ? {} : { contextProjectId: series.projectId }),
+    publishDestination: "linkedin",
+    design: {
+      ...document.design,
+      destination: "LinkedIn post",
+      ...(defaults.audience ? { audience: defaults.audience } : {}),
+      ...(defaults.instructions ? { instructions: defaults.instructions } : {}),
+    },
+    purpose: {
+      outcome: defaults.outcome || document.purpose?.outcome || "",
+      ...(defaults.familiarity
+        ? { familiarity: defaults.familiarity }
+        : document.purpose?.familiarity
+          ? { familiarity: document.purpose.familiarity }
+          : {}),
+      ...(defaults.attention
+        ? { attention: defaults.attention }
+        : document.purpose?.attention
+          ? { attention: document.purpose.attention }
+          : {}),
+    },
+    linkedInPost: {
+      ...baseLinkedIn,
+      active: true,
+      fields: [],
+      slots: [...defaults.slots],
+      formatId: series.formatId,
+      seriesId: series.id,
+      episode: defaults.episode,
+      slotText: {},
+    },
+  };
+}
+
+/**
+ * Commits a series chosen during Write with purpose: files an unfiled standalone draft into the
+ * series' project and advances the series counter to the new episode.
+ */
+export function commitPurposeSeries(
+  workspace: WritingWorkspaceState,
+  documentId: string,
+): WritingWorkspaceState {
+  const document = workspace.documents.find((item) => item.id === documentId);
+  const seriesId = document?.linkedInPost?.seriesId;
+  if (!document || !seriesId) return workspace;
+  const series = (workspace.series ?? []).find((item) => item.id === seriesId);
+  if (!series) return workspace;
+  const move =
+    document.projectId !== series.projectId &&
+    document.fileName === null &&
+    workspace.projects.some(
+      (project) => project.id === document.projectId && Boolean(project.standalone),
+    );
+  const episode = document.linkedInPost?.episode;
+  const nextCurrent = episode === undefined ? series.current : Math.max(series.current, episode);
+  if (!move && nextCurrent === series.current) return workspace;
+  return {
+    ...workspace,
+    documents: move
+      ? workspace.documents.map((item) => {
+          if (item.id !== documentId) return item;
+          const { contextProjectId: _context, ...rest } = item;
+          return { ...rest, projectId: series.projectId };
+        })
+      : workspace.documents,
+    series: (workspace.series ?? []).map((item) =>
+      item.id === series.id ? { ...item, current: nextCurrent } : item,
+    ),
+  };
+}
+
+/**
+ * Next step in Write with purpose. On Step 1 with a series chosen, skips over steps the series
+ * already filled (Reader, Place, Outcome) so the author lands on the first unanswered question
+ * or straight on Sharpen.
+ */
+export function nextPurposeStep(
+  step: 1 | 2 | 3 | 4 | 5 | 6,
+  hasSeries: boolean,
+  filled: { readonly reader: boolean; readonly place: boolean; readonly outcome: boolean },
+): 1 | 2 | 3 | 4 | 5 | 6 {
+  if (step === 1 && hasSeries) {
+    if (!filled.reader) return 2;
+    if (!filled.place) return 3;
+    if (!filled.outcome) return 4;
+    return 5;
+  }
+  return Math.min(6, step + 1) as 1 | 2 | 3 | 4 | 5 | 6;
 }
